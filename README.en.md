@@ -60,3 +60,7 @@ The review counts decisions, including changes on the same card, over calendar d
 The CLI does not search the web or send your files anywhere. Your AI provider receives the context you share with it. Each HTML file contains the full workspace data, including history, profile and feedback. Do not publish it. Use one writer at a time. Feedback updates two files with rollback on ordinary write failures, without a crash-proof transaction.
 
 Run `python -B -m unittest discover -v` for tests. To change the UI, use Node 22.12+ and run `npm ci` then `npm run build` inside `web-src`. From the repository root, run `python radar_cli.py demo` to refresh the sample.
+
+## License
+
+[MIT License](LICENSE) · Copyright (c) 2026 Mingo-318
