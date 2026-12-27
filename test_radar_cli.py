@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import stat
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -14,7 +15,7 @@ class VerificationTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.directory = Path(tmp.name)
+        self.directory = Path(tmp.name).resolve()
         self.cli("init", 0)
         self.path = self.directory / "cards.json"
         self.cards = json.loads(self.path.read_text(encoding="utf-8"))
@@ -174,3 +175,65 @@ class VerificationTests(unittest.TestCase):
                         self.assertIn("未更新", self.stderr.getvalue())
                         if case != "validation":
                             self.assertIn(case + " failed", self.stderr.getvalue())
+
+    @unittest.skipIf(os.name != "posix", "POSIX file modes only")
+    def test_render_new_file_mode(self):
+        path = self.directory / "radar.html"
+        original = os.umask(0o022)
+        try:
+            for mask, expected in ((0o077, 0o600), (0o027, 0o640), (0o022, 0o644)):
+                with self.subTest(umask=oct(mask)):
+                    if path.exists():
+                        path.unlink()
+                    os.umask(mask)
+                    self.assertFalse(path.exists())
+                    self.cli("render", 0)
+                    self.assertEqual(os.umask(mask), mask)
+                    self.assertTrue(path.is_file())
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), expected)
+        finally:
+            os.umask(original)
+
+    @unittest.skipIf(os.name != "posix", "POSIX file modes only")
+    def test_render_preserves_existing_mode(self):
+        path = self.directory / "radar.html"
+        for mode in (0o644, 0o640, 0o600):
+            with self.subTest(mode=oct(mode)):
+                self.cli("render", 0)
+                os.chmod(path, mode)
+                self.cli("render", 0)
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode)
+                self.assertIn("EX-001", path.read_text(encoding="utf-8"))
+
+    def make_link(self, link, target):
+        try:
+            link.symlink_to(target)
+        except (PermissionError, NotImplementedError) as exc:
+            self.skipTest(f"symlink unavailable: {exc}")
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            self.skipTest(f"symlink unavailable: {exc}")
+
+    def test_render_symlink_loop(self):
+        link = self.directory / "loop.html"
+        self.make_link(link, link.name)
+        self.cli("render", 1, "--out", str(link))
+        self.assertIn(str(link), self.stderr.getvalue())
+        self.assertTrue(link.is_symlink())
+
+    def test_render_preserves_symlink(self):
+        target = self.directory / "sub" / "dashboard.html"
+        target.parent.mkdir()
+        target.write_text("old dashboard", encoding="utf-8")
+        if os.name == "posix":
+            os.chmod(target, 0o640)
+        link = self.directory / "radar-link.html"
+        self.make_link(link, target.relative_to(self.directory))
+        self.cli("render", 0, "--out", str(link))
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(link.resolve(), target.resolve())
+        self.assertIn("EX-001", target.read_text(encoding="utf-8"))
+        self.assertNotEqual(target.read_text(encoding="utf-8"), "old dashboard")
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)

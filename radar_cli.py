@@ -16,6 +16,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -560,15 +561,34 @@ def render_summary(s: dict, out: Path, template: str) -> int:
     policy = s["policy"] if isinstance(s["policy"], dict) else {}
     state = s["state"] if isinstance(s["state"], dict) else {}
     data = {"cards": s["cards_data"], "policy": policy, "state": state, "graph": graph}
+    target_path = out
+    if out.is_symlink():
+        try:
+            target_path = out.resolve()
+            if target_path.is_symlink():
+                raise OSError("软链接循环")
+        except (OSError, RuntimeError) as exc:
+            print(f"渲染已取消：无法解析软链接 {out}：{exc}", file=sys.stderr)
+            return 1
     tmp = None
     try:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=out.parent,
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target_path.parent,
                                          suffix=".tmp", delete=False) as f:
             tmp = Path(f.name)
             f.write(template.replace(MARKER, safe_json(data)))
+        if os.name == "posix":
+            if target_path.exists():
+                mode = stat.S_IMODE(target_path.stat().st_mode)
+            else:
+                current_umask = os.umask(0o077)
+                try:
+                    mode = 0o666 & ~current_umask
+                finally:
+                    os.umask(current_umask)
+            os.chmod(tmp, mode)
         size = tmp.stat().st_size
-        os.replace(tmp, out)
+        os.replace(tmp, target_path)
         tmp = None
     except (OSError, UnicodeError) as exc:
         return render_failure(out, f"写入 {out} 失败：{exc}")
