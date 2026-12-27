@@ -13,9 +13,11 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -205,6 +207,9 @@ def validate_cards(cards_raw, dims: dict, policy, rep: Report) -> set:
         else:
             rep.err(label, "缺少必填字段 id（非空字符串）")
 
+        for f in ("key_claims_verified", "needs_paid_tools", "has_actionable_steps", "red_line_hit"):
+            if f in c and not isinstance(c[f], bool):
+                rep.err(label, f"{f} 必须是布尔值 true 或 false")
         for f in CARD_REQUIRED_TEXT:
             if f == "id":
                 continue
@@ -286,14 +291,16 @@ def validate_cards(cards_raw, dims: dict, policy, rep: Report) -> set:
         if is_text(vs):
             if vs not in VERIFICATION:
                 rep.warn(label, f"verification_status 建议为 {' / '.join(VERIFICATION)} 之一，当前为 {vs}")
-            if score is not None and vs != "已核实" and ("未核实" in vs):
+            claims = c.get("key_claims_verified")
+            if score is not None and (vs != "已核实" or claims is False):
+                reason = "key_claims_verified=false" if claims is False else f"verification_status 为“{vs}”"
                 if score > 69:
-                    if c.get("key_claims_verified") is True:
+                    if vs in ("部分未核实", "未核实") and claims is True:
                         rep.warn(label, f"verification_status 为“{vs}”但 key_claims_verified=true，score={score}；请确认关键说法确实已核实，否则应封顶 69")
                     else:
-                        rep.err(label, f"verification_status 为“{vs}”，score={score} 超过未核实封顶 69；若关键说法已核实，请改为“已核实”或设置 key_claims_verified=true")
-                elif score > 59:
-                    rep.warn(label, f"verification_status 为“{vs}”：请确认关键说法是否未核实；若未核实，总分应封顶 69")
+                        rep.err(label, f"{reason}，score={score} 超过未核实封顶 69；请核对核实状态和关键说法，或将总分降至 69 及以下")
+                elif score > 59 and vs in VERIFICATION:
+                    rep.warn(label, f"{reason}：请确认关键说法是否未核实；若未核实，总分应封顶 69")
         if c.get("has_actionable_steps") is False and score is not None and score > 59:
             rep.err(label, f"has_actionable_steps=false（没有具体可执行步骤），总分应封顶 59 且不建卡，当前 score={score}")
         if c.get("red_line_hit") is True:
@@ -533,14 +540,19 @@ def human_size(n: int) -> str:
     return f"{n} 字节（{n / 1024:.1f} KB）"
 
 
+def render_failure(out: Path, reason: str) -> int:
+    print(f"渲染已取消：{reason}", file=sys.stderr)
+    if out.is_file():
+        print(f"旧看板未更新：{out}", file=sys.stderr)
+    return 1
+
+
 def render_summary(s: dict, out: Path, template: str) -> int:
     if not TEMPLATE.exists():
-        print(f"缺少模板：{TEMPLATE}", file=sys.stderr)
-        return 1
+        return render_failure(out, f"缺少模板：{TEMPLATE}")
     count = template.count(MARKER)
     if count != 1:
-        print(f"模板中应恰好有 1 个数据占位符，实际找到 {count} 个", file=sys.stderr)
-        return 1
+        return render_failure(out, f"模板中应恰好有 1 个数据占位符，实际找到 {count} 个")
     graph = s["graph"] if isinstance(s["graph"], dict) else {}
     graph = dict(graph)
     graph.setdefault("nodes", [])
@@ -548,9 +560,21 @@ def render_summary(s: dict, out: Path, template: str) -> int:
     policy = s["policy"] if isinstance(s["policy"], dict) else {}
     state = s["state"] if isinstance(s["state"], dict) else {}
     data = {"cards": s["cards_data"], "policy": policy, "state": state, "graph": graph}
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(template.replace(MARKER, safe_json(data)), encoding="utf-8")
-    size = out.stat().st_size
+    tmp = None
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=out.parent,
+                                         suffix=".tmp", delete=False) as f:
+            tmp = Path(f.name)
+            f.write(template.replace(MARKER, safe_json(data)))
+        size = tmp.stat().st_size
+        os.replace(tmp, out)
+        tmp = None
+    except (OSError, UnicodeError) as exc:
+        return render_failure(out, f"写入 {out} 失败：{exc}")
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
     print(f"已生成：{out}")
     print(f"  卡片 {s['cards']} 张 · 优先提案 {s['priority']} 张 · 讨论候选 {s['discussion']} 张")
     print(f"  图谱 {len(graph['nodes'])} 个节点 · {len(graph['edges'])} 条边")
@@ -572,13 +596,20 @@ def cmd_render(args) -> int:
         graph = load_json(d / "graph.json", rep) if (d / "graph.json").exists() else {}
         if rep.errors:
             print_report(rep, d)
-            print("渲染已取消：--skip-validate 只能跳过规则校验，JSON 仍必须可读取。", file=sys.stderr)
-            return 1
+            return render_failure(out, "--skip-validate 只能跳过规则校验，JSON 仍必须可读取。")
         card_list = cards.get("cards") if isinstance(cards, dict) else cards
         if not isinstance(card_list, list):
-            print("渲染已取消：cards.json 必须是数组。", file=sys.stderr)
-            return 1
+            return render_failure(out, "cards.json 必须是数组。")
         print("注意：已使用 --skip-validate 跳过规则校验。")
+        if "<body>" not in template:
+            return render_failure(out, "模板缺少 <body>，无法显示跳过校验提示。")
+        banner = (
+            '<div role="alert" data-unvalidated style="position:relative;z-index:1;'
+            'background:#ffcf54;color:#291800;text-align:center;padding:12px 16px;line-height:1.6">'
+            '<strong>当前看板数据未经规则校验，结果仅供参考，请勿直接作为合规提案使用</strong>'
+            '<br>请去掉 --skip-validate，重新执行 validate 和 render。</div>'
+        )
+        template = template.replace("<body>", "<body>" + banner, 1)
         s = {
             "cards_data": card_list,
             "cards": len(card_list),
@@ -590,8 +621,7 @@ def cmd_render(args) -> int:
         rep, s = validate_dir(d, strict=args.strict)
         if rep.errors:
             print_report(rep, d)
-            print("渲染已取消：请先修复以上错误（或显式使用 --skip-validate）。", file=sys.stderr)
-            return 1
+            return render_failure(out, "请先修复以上错误（或显式使用 --skip-validate）。")
         for w in rep.warnings:
             print(f"  [警告] {w}")
     return render_summary(s, out, template)

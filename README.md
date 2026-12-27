@@ -9,6 +9,14 @@
 
 所有示例数据都已脱敏，仅用于演示。
 
+## 给 Muse 或 Grok Bot 试跑
+
+把下面这段发给能读取仓库、执行 Python 的 Bot。检索和核验来源由 Bot 完成，CLI 负责校验数据和生成看板。
+
+> 拉取 https://github.com/Mingo-318/info-gap-radar 的 main 分支，先读根目录 SKILL.md。在仓库根目录运行 `python -B -m unittest discover -v`，再用 `python radar_cli.py demo --out radar.html` 试跑。确认有 3 张示例卡、1 张优先提案、14 个节点和 20 条关系。报告警告和看板路径，不把示例当作真实机会。试跑通过后，先问我首次配置的 4 个问题，等我回答再做真实扫描。
+
+如果系统仅提供 `python3`，替换命令中的 `python`。只能联网聊天的 Bot 可直接使用 [PROMPT_LITE.md](PROMPT_LITE.md)。
+
 ## 3 步快速开始
 
 1. **先看效果**：用浏览器直接打开 `radar-demo.html`（或运行 `python3 radar_cli.py demo` 重新生成）。
@@ -45,12 +53,15 @@
 - JSON 语法与必填字段；
 - 卡片 `id` 不重复，`score` 等于 `score_breakdown` 各项之和且不超过各维度上限；
 - `score` 与 `tier` 对应（80–100 优先提案 / 60–79 讨论候选 / ≤59 不建卡）；
-- 未核实封顶：`verification_status` 为未核实或部分未核实且分数超过 69 时报错（除非标记 `key_claims_verified: true`，此时给出警告）；
+- 可选字段 `key_claims_verified`、`needs_paid_tools`、`has_actionable_steps`、`red_line_hit` 只能填写 JSON 布尔值 `true` 或 `false`，不使用时省略字段；
+- 未知核验状态或 `key_claims_verified: false` 时最高 69 分。未核实或部分未核实也受此限制，只有这两种状态显式标记 `key_claims_verified: true` 时可例外放行并给出警告；
 - `source_url` 与补充来源链接格式；
 - 图谱节点 ID 唯一、`type` 属于 capability / note / opportunity / channel / constraint、没有悬空边、opportunity 节点的 `cardId` 存在于 `cards.json`；
 - `state.json` 的窗口格式、`seen_ids`、`runs` 和 `feedback_log`。
 
 警告不会导致失败；加 `--strict` 可把警告也视为错误。
+
+`render` 在目标目录写完并关闭临时文件后，才原子替换看板。校验、写入或替换失败时，已有看板保持原样，标准错误会提示“旧看板未更新”及其路径。
 
 ## 轻量模式 vs 完整模式
 

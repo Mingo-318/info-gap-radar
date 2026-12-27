@@ -142,7 +142,7 @@ description: 为使用者寻找可转化为收入的信息差。首次运行先�
 需要 Python 3.8+，无需安装任何第三方库。
 
 1. 初始化：`python3 radar_cli.py init --dir ./workspace`
-2. 完成首次 4 问，改写 `workspace/policy.json` 与 `workspace/graph.json`。
+2. 完成首次 4 问。仅对本次新建的示例工作区，按第 1 节重新填写全部 4 个文件，移除示例卡片、图谱关系和扫描记录。已有真实工作区保留历史数据。
 3. 每轮扫描后：
    - 增量去重：读取 `state.json` 的 `seen_ids`，只处理新来源；
    - 把新卡追加到 `cards.json`（保留历史卡片，编号递增，如 IG-001、IG-002）；
@@ -213,7 +213,7 @@ description: 为使用者寻找可转化为收入的信息差。首次运行先�
 | `report_date` | 报告日期 YYYY-MM-DD |
 | `status` | 未确认 / 深入 / 采用 / 保留 / 跳过 |
 
-可选标记：`key_claims_verified: true`（状态为部分未核实时，声明关键说法已核实）、`needs_paid_tools: true`、`has_actionable_steps: false`、`red_line_hit: true`，校验器会据此检查封顶规则。
+可选标记 `key_claims_verified`、`needs_paid_tools`、`has_actionable_steps`、`red_line_hit` 只接受 JSON 布尔值 `true` 或 `false`，不要写成字符串或数字。未知核验状态或 `key_claims_verified: false` 时最高 69 分。仅当关键说法和当前可用性确已核实、仍有次要信息未核实时，填写“部分未核实”和 `key_claims_verified: true`，并在核验说明中列出依据。校验器也兼容旧数据中的“未核实”加 `true`，这两种例外超过 69 分时都会告警。
 
 ---
 
