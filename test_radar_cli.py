@@ -15,7 +15,7 @@ class VerificationTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.directory = Path(tmp.name)
+        self.directory = Path(tmp.name).resolve()
         self.cli("init", 0)
         self.path = self.directory / "cards.json"
         self.cards = json.loads(self.path.read_text(encoding="utf-8"))
