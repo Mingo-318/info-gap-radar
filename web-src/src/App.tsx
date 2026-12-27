@@ -469,16 +469,30 @@ function CardItem({
   const tone = scoreTone(card.score);
   const src = safeUrl(card.source_url);
   const priority = card.score >= 80 || card.tier === "优先提案";
+  const frame = useRef(0);
+  const spot = useRef<HTMLSpanElement>(null);
+  const resetTilt = (el: HTMLElement) => {
+    cancelAnimationFrame(frame.current);
+    el.classList.remove("spot-on");
+    el.style.removeProperty("transform");
+  };
+  useLayoutEffect(() => {
+    if (expanded && spot.current?.parentElement) resetTilt(spot.current.parentElement);
+  }, [expanded]);
   const onSpot = (e: ReactPointerEvent<HTMLElement>) => {
-    if (e.pointerType && e.pointerType !== "mouse") return;
-    const el = e.currentTarget;
-    const r = el.getBoundingClientRect();
-    const px = (e.clientX - r.left) / Math.max(1, r.width);
-    const py = (e.clientY - r.top) / Math.max(1, r.height);
-    el.style.setProperty("--mx", e.clientX - r.left + "px");
-    el.style.setProperty("--my", e.clientY - r.top + "px");
-    el.style.setProperty("--ry", ((px - 0.5) * 6).toFixed(2) + "deg");
-    el.style.setProperty("--rx", ((0.5 - py) * 4).toFixed(2) + "deg");
+    if (expanded || e.pointerType !== "mouse" || document.documentElement.dataset.fx === "off" ||
+        !window.matchMedia("(min-width: 821px) and (prefers-reduced-motion: no-preference)").matches) return;
+    const { currentTarget: el, clientX, clientY } = e;
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      if (!spot.current) return;
+      const r = el.getBoundingClientRect();
+      const x = clientX - r.left;
+      const y = clientY - r.top;
+      el.classList.add("spot-on");
+      el.style.transform = `perspective(1500px) rotateX(${(0.5 - y / r.height) * 2}deg) rotateY(${(x / r.width - 0.5) * 3}deg)`;
+      spot.current.style.transform = `translate3d(${x}px,${y}px,0)`;
+    });
   };
   return (
     <article
@@ -488,21 +502,11 @@ function CardItem({
       data-tier={card.tier}
       style={{ "--i": Math.min(index, 8) } as CSSProperties}
       onPointerMove={onSpot}
-      onPointerEnter={(e) => {
-        if (!e.pointerType || e.pointerType === "mouse") e.currentTarget.classList.add("spot-on");
-      }}
-      onPointerLeave={(e) => {
-        const el = e.currentTarget;
-        el.classList.remove("spot-on");
-        el.style.setProperty("--rx", "0deg");
-        el.style.setProperty("--ry", "0deg");
-      }}
+      onPointerLeave={(e) => resetTilt(e.currentTarget)}
     >
-      <span className="spot" aria-hidden="true" />
-      <span className="spot-border" aria-hidden="true" />
+      <span ref={spot} className="spot" aria-hidden="true" />
       <span className="holo" aria-hidden="true" />
       {priority && <span className="pri-glint" aria-hidden="true" />}
-      <span className="tilt-gloss" aria-hidden="true" />
       <div className="card-top">
         <ScoreBadge card={card} dims={dims} />
         <div className="meta">
