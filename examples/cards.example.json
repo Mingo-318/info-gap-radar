@@ -1,0 +1,102 @@
+[
+  {
+    "id": "EX-001",
+    "title": "【示例】给开发者文档站做 llms.txt 与 Markdown 版本整理服务",
+    "score": 82,
+    "tier": "优先提案",
+    "score_breakdown": {
+      "变现路径清晰度": 24,
+      "与现有能力匹配度": 17,
+      "信息差新鲜度与窗口期": 16,
+      "启动与验证难度（兼职友好）": 13,
+      "合规与持续性": 12
+    },
+    "score_reason": "【示例评分】交付物明确（一个 llms.txt 文件加若干页面的 Markdown 版本），提案页说明已有大量站点发布该文件，且 Lighthouse 的智能体浏览检查会审计它；与示例画像里的前端和文档整理能力直接对口，周末即可交付一份样例。客户是否愿意为此付费尚未验证。",
+    "opportunity": "【示例数据】llms.txt 是一份放在网站根目录的 Markdown 文件，用来给 AI 智能体提供简洁、结构化的站点说明。提案页（v2.1）写明：已有数千个站点发布 llms.txt，文档平台会自动生成，Chrome 的 Lighthouse 在智能体浏览检查中会审计它，OpenAI、Anthropic、Gemini 也在自己的开发者文档中发布了该文件。可包装成的服务：为文档站或产品站生成 llms.txt，并为关键页面提供干净的 Markdown 版本。",
+    "info_gap": "【示例数据】很多站点作者知道“要让 AI 更容易读懂自己的网站”，但不清楚 llms.txt 的具体格式、放置位置和配套的 Markdown 页面约定。把公开提案整理成一份可交付的检查与生成服务，是一个可以从小额订单开始验证的切入点。",
+    "fit_for_user": "【示例】示例画像会写前端、能用大模型整理文档，生成 llms.txt 和 Markdown 版本不需要新学技术；可以用自己的技术博客先做一份公开样例。",
+    "first_step": "1）通读 llms.txt 提案页，整理出格式、放置位置和 Markdown 页面约定的检查清单。2）给自己的博客或一个公开文档站生成一份 llms.txt 和 3 个页面的 Markdown 版本，作为样例。3）找 3 个有开发者文档的小团队，免费给出检查结果和样例，询问是否愿意为整理服务付小额费用。不承诺任何搜索排名或 AI 引用效果。",
+    "risks_and_cost": "【示例】成本主要是时间，可用免费工具完成。llms.txt 是社区提案而非强制标准，是否被各家 AI 产品实际使用并不统一，不能承诺效果。客户付费意愿未经验证。只处理客户有权公开的内容，不抓取或转载他人受版权保护的材料。",
+    "source_author": "llms.txt 提案页",
+    "source_handle": "llmstxt.org",
+    "source_time_cst": "2026-12-27 10:00",
+    "metrics": "示例数据 · 无互动指标",
+    "source_url": "https://llmstxt.org/",
+    "verification_status": "已核实",
+    "verification_note": "【示例数据】已打开提案页核对：页面标题为 “The /llms.txt file, v2.1”，文中写有数千站点发布、文档平台自动生成、Lighthouse 智能体浏览检查会审计、OpenAI / Anthropic / Gemini 发布了自己的 llms.txt。本卡不包含任何收入数字。客户付费意愿属于待验证假设，已在风险中说明。",
+    "supporting_sources": [
+      {
+        "label": "Google：面向生成式 AI 搜索功能的优化指南",
+        "url": "https://developers.google.com/search/docs/appearance/ai-features"
+      }
+    ],
+    "report_date": "2026-12-27",
+    "status": "未确认",
+    "example": true
+  },
+  {
+    "id": "EX-002",
+    "title": "【示例】按 Google 官方指南，给小企业网站做一页“AI 搜索可见度检查单”",
+    "score": 68,
+    "tier": "讨论候选",
+    "score_breakdown": {
+      "变现路径清晰度": 20,
+      "与现有能力匹配度": 15,
+      "信息差新鲜度与窗口期": 13,
+      "启动与验证难度（兼职友好）": 11,
+      "合规与持续性": 9
+    },
+    "score_reason": "【示例评分】官方指南给出了可对照的最佳实践，检查单容易交付；但小企业是否愿意为检查单付费、以及后续修改服务的价格都还没有核实，因此只作为讨论候选。",
+    "opportunity": "【示例数据】Google 搜索中心发布了面向生成式 AI 搜索功能（如 AI Overviews 和 AI Mode）的官方优化指南，说明这些功能基于核心搜索排名与质量系统，并使用检索增强生成和查询扩展（query fan-out）。指南也提到 AEO、GEO 这两个用来描述“提升 AI 搜索可见度”工作的说法。可以据此做一页检查单：网站内容是否清楚回答买家问题、页面是否可被抓取、信息是否准确一致。",
+    "info_gap": "【示例数据】关于 AI 搜索优化的讨论很多，但不少说法缺少官方依据。以官方指南为底稿的检查单，可以把“听说要做 GEO”变成逐条可核对的清单。",
+    "fit_for_user": "【示例】示例画像有技术博客和内容整理能力，可以把官方指南改写成面向非技术店主的检查单，并用自己的博客演示。",
+    "first_step": "1）阅读 Google 官方指南，摘出与小企业网站直接相关的条目。2）选 2 个公开的小企业网站，按条目做检查并写成一页检查单样例。3）把样例发给 3 位网站负责人，记录他们是否愿意继续聊修改服务。不承诺出现在任何 AI 回答中。",
+    "risks_and_cost": "【示例】AI 搜索功能的展示规则会变化，效果无法保证。付费意愿和价格未核实。不要批量生成近似页面，不要伪造评价或案例。",
+    "source_author": "Google Search Central",
+    "source_handle": "developers.google.com",
+    "source_time_cst": "2026-12-27 10:00",
+    "metrics": "示例数据 · 无互动指标",
+    "source_url": "https://developers.google.com/search/docs/appearance/ai-features",
+    "verification_status": "部分未核实",
+    "verification_note": "【示例数据】已打开官方指南，核对了页面主题、AI Overviews / AI Mode、检索增强生成、query fan-out 以及对 AEO / GEO 的说明。小企业付费意愿与市场价格未核实，因此总分低于 69 的封顶线。",
+    "supporting_sources": [
+      {
+        "label": "llms.txt 提案页",
+        "url": "https://llmstxt.org/"
+      }
+    ],
+    "report_date": "2026-12-27",
+    "status": "未确认",
+    "example": true
+  },
+  {
+    "id": "EX-003",
+    "title": "【示例】跟踪 GitHub Trending 上的 AI Skill 项目，整理成中文上手指南",
+    "score": 66,
+    "tier": "讨论候选",
+    "score_breakdown": {
+      "变现路径清晰度": 18,
+      "与现有能力匹配度": 16,
+      "信息差新鲜度与窗口期": 14,
+      "启动与验证难度（兼职友好）": 10,
+      "合规与持续性": 8
+    },
+    "score_reason": "【示例评分】信息来源公开、容易持续跟踪，整理指南与示例画像的写作能力匹配；但指南如何收费、读者是否付费都没有证据，启动难度也取决于能否持续产出，所以分数较低。",
+    "opportunity": "【示例数据】GitHub Trending 页面每天列出社区关注度上升的仓库，其中常出现面向编程智能体的 Skill 类项目。可以为中文读者把这些项目的用途、安装步骤和适用场景整理成上手指南，先用免费内容积累读者，再测试付费合集或定制配置服务。",
+    "info_gap": "【示例数据】热门开源项目的 README 多为英文，且默认读者已经熟悉相关工具。面向中文新手的、经过实际安装验证的上手说明相对少。",
+    "fit_for_user": "【示例】示例画像能用大模型整理内容并维护技术博客，适合每周挑 1–2 个项目实际安装后写指南。",
+    "first_step": "1）每周查看一次 GitHub Trending，记录与 AI Skill 或智能体相关的项目。2）挑 1 个项目在本地实际安装，记录步骤和踩坑。3）发布一篇中文上手指南，观察阅读与咨询情况，再决定是否测试付费。转载内容须遵守原项目许可证并注明出处。",
+    "risks_and_cost": "【示例】热度变化快，指南容易过时。付费方式未验证。必须遵守原项目开源许可证，不得把他人内容当作自己的原创出售。",
+    "source_author": "GitHub Trending",
+    "source_handle": "github.com",
+    "source_time_cst": "2026-12-27 10:00",
+    "metrics": "示例数据 · 榜单每日变化",
+    "source_url": "https://github.com/trending",
+    "verification_status": "部分未核实",
+    "verification_note": "【示例数据】已打开 GitHub Trending 页面，确认其为每日更新的热门仓库榜单，且当日列表中有多个 Skill / 智能体相关项目。中文上手指南的付费意愿未核实。",
+    "supporting_sources": [],
+    "report_date": "2026-12-27",
+    "status": "未确认",
+    "example": true
+  }
+]

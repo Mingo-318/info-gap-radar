@@ -1,0 +1,346 @@
+{
+  "version": "1",
+  "title": "示例：个人变现知识图谱",
+  "updated": "2026-12-27",
+  "example": true,
+  "types": {
+    "capability": {
+      "label": "已有能力与资产",
+      "color": "#3b82f6"
+    },
+    "note": {
+      "label": "记住的技术与方法",
+      "color": "#a855f7"
+    },
+    "opportunity": {
+      "label": "信息差机会",
+      "color": "#2dd4bf"
+    },
+    "channel": {
+      "label": "渠道与交付形态",
+      "color": "#f59e0b"
+    },
+    "constraint": {
+      "label": "硬约束与风险",
+      "color": "#ef4444"
+    }
+  },
+  "nodes": [
+    {
+      "id": "cap-frontend",
+      "type": "capability",
+      "label": "前端与小工具开发",
+      "short": "前端开发",
+      "summary": "【示例】示例画像会写前端和小工具，能搭建页面、生成静态文件。",
+      "points": [
+        "能写前端页面",
+        "能生成静态文件与脚本"
+      ]
+    },
+    {
+      "id": "cap-llm",
+      "type": "capability",
+      "label": "大模型内容整理与自动化",
+      "short": "大模型整理",
+      "summary": "【示例】示例画像能用大模型做内容整理，并写简单的自动化脚本。",
+      "points": [
+        "用大模型整理文档",
+        "写简单自动化脚本"
+      ]
+    },
+    {
+      "id": "cap-blog",
+      "type": "capability",
+      "label": "持续更新的技术博客",
+      "short": "技术博客",
+      "summary": "【示例】示例画像有一个持续更新的技术博客，可用来发布样例和指南。",
+      "points": [
+        "可发布公开样例",
+        "可积累读者反馈"
+      ]
+    },
+    {
+      "id": "note-llmstxt",
+      "type": "note",
+      "label": "llms.txt 提案要点",
+      "short": "llms.txt",
+      "date": "2026-12-27",
+      "url": "https://llmstxt.org/",
+      "summary": "【示例】llms.txt 提案：在站点根目录放置 Markdown 文件，为智能体提供简洁说明，并建议为页面提供 Markdown 版本。",
+      "points": [
+        "放在站点根目录或任意路径下",
+        "链接到详细的 Markdown 文件",
+        "可用 rel=\"describedby\" 指向 llms.txt"
+      ]
+    },
+    {
+      "id": "note-google-ai",
+      "type": "note",
+      "label": "Google 生成式 AI 搜索官方指南",
+      "short": "Google AI 指南",
+      "date": "2026-12-27",
+      "url": "https://developers.google.com/search/docs/appearance/ai-features",
+      "summary": "【示例】Google 官方说明生成式 AI 搜索功能基于核心搜索排名与质量系统，SEO 最佳实践仍然适用。",
+      "points": [
+        "检索增强生成（RAG）",
+        "查询扩展（query fan-out）",
+        "SEO 最佳实践仍然适用"
+      ]
+    },
+    {
+      "id": "note-license",
+      "type": "note",
+      "label": "开源许可证与署名规则",
+      "short": "许可证规则",
+      "summary": "【示例】整理或再发布开源项目内容前，先确认许可证是否允许，并保留出处与署名。",
+      "points": [
+        "先看 LICENSE",
+        "保留出处",
+        "不把他人内容当作原创出售"
+      ]
+    },
+    {
+      "id": "opp-ex-001",
+      "type": "opportunity",
+      "label": "llms.txt 与 Markdown 整理服务",
+      "short": "EX-001 llms.txt 服务",
+      "cardId": "EX-001",
+      "score": 82,
+      "tier": "优先提案",
+      "url": "https://llmstxt.org/",
+      "summary": "【示例】为开发者文档站生成 llms.txt，并为关键页面提供干净的 Markdown 版本。",
+      "points": [
+        "82 分 · 优先提案",
+        "交付物明确，周末可做样例"
+      ]
+    },
+    {
+      "id": "opp-ex-002",
+      "type": "opportunity",
+      "label": "AI 搜索可见度检查单",
+      "short": "EX-002 检查单",
+      "cardId": "EX-002",
+      "score": 68,
+      "tier": "讨论候选",
+      "url": "https://developers.google.com/search/docs/appearance/ai-features",
+      "summary": "【示例】以 Google 官方指南为底稿，给小企业网站做一页可核对的检查单。",
+      "points": [
+        "68 分 · 讨论候选",
+        "付费意愿未核实"
+      ]
+    },
+    {
+      "id": "opp-ex-003",
+      "type": "opportunity",
+      "label": "AI Skill 项目中文上手指南",
+      "short": "EX-003 上手指南",
+      "cardId": "EX-003",
+      "score": 66,
+      "tier": "讨论候选",
+      "url": "https://github.com/trending",
+      "summary": "【示例】跟踪 GitHub Trending 上的 AI Skill 项目，实际安装后整理成中文上手指南。",
+      "points": [
+        "66 分 · 讨论候选",
+        "需遵守原项目许可证"
+      ]
+    },
+    {
+      "id": "ch-blog",
+      "type": "channel",
+      "label": "技术博客公开样例",
+      "short": "博客样例",
+      "summary": "【示例】用博客发布样例和指南，作为展示交付能力的入口。",
+      "points": [
+        "公开样例",
+        "收集读者反馈"
+      ]
+    },
+    {
+      "id": "ch-direct",
+      "type": "channel",
+      "label": "直接联系目标网站负责人",
+      "short": "直接联系",
+      "summary": "【示例】把免费检查结果发给少量目标网站负责人，观察是否愿意继续沟通。",
+      "points": [
+        "小范围、逐个联系",
+        "不群发垃圾信息"
+      ]
+    },
+    {
+      "id": "ch-github",
+      "type": "channel",
+      "label": "GitHub Trending 信息源",
+      "short": "GitHub 榜单",
+      "url": "https://github.com/trending",
+      "summary": "【示例】每日更新的热门仓库榜单，可作为发现新工具和新 Skill 的公开信息源。",
+      "points": [
+        "公开可访问",
+        "每日变化"
+      ]
+    },
+    {
+      "id": "con-time",
+      "type": "constraint",
+      "label": "每周约 8 小时兼职时间",
+      "short": "每周 8 小时",
+      "summary": "【示例】示例画像每周可投入约 8 小时，优先选择能在周末完成样例的机会。",
+      "points": [
+        "每周约 8 小时",
+        "优先周末可交付的样例"
+      ]
+    },
+    {
+      "id": "con-budget",
+      "type": "constraint",
+      "label": "每月工具预算约 300 元",
+      "short": "预算 300 元",
+      "summary": "【示例】示例画像每月工具预算约 300 元，需要明显额外付费的机会要降低启动难度评分。",
+      "points": [
+        "每月约 300 元",
+        "额外付费工具会拉低启动难度分"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "source": "note-llmstxt",
+      "target": "opp-ex-001",
+      "relation": "方法论支撑",
+      "strength": 3,
+      "note": "提案中的格式与放置约定可直接变成交付检查清单。"
+    },
+    {
+      "source": "cap-frontend",
+      "target": "opp-ex-001",
+      "relation": "直接匹配",
+      "strength": 3,
+      "note": "生成静态文件和 Markdown 页面属于前端能力范围。"
+    },
+    {
+      "source": "cap-llm",
+      "target": "opp-ex-001",
+      "relation": "资产复用",
+      "strength": 2,
+      "note": "用大模型整理页面内容，加快生成 Markdown 版本。"
+    },
+    {
+      "source": "cap-blog",
+      "target": "opp-ex-001",
+      "relation": "样例载体",
+      "strength": 2,
+      "note": "先在自己的博客生成一份 llms.txt 作为公开样例。"
+    },
+    {
+      "source": "opp-ex-001",
+      "target": "ch-direct",
+      "relation": "验证渠道",
+      "strength": 2,
+      "note": "把样例发给少量文档站团队，询问付费意愿。"
+    },
+    {
+      "source": "opp-ex-001",
+      "target": "ch-blog",
+      "relation": "展示渠道",
+      "strength": 2,
+      "note": "在博客公开样例，方便对方查看交付效果。"
+    },
+    {
+      "source": "note-google-ai",
+      "target": "opp-ex-002",
+      "relation": "方法论支撑",
+      "strength": 3,
+      "note": "检查单条目以官方指南为依据。"
+    },
+    {
+      "source": "note-google-ai",
+      "target": "note-llmstxt",
+      "relation": "同一主题",
+      "strength": 2,
+      "note": "两者都围绕“让网站更容易被 AI 读取和引用”。"
+    },
+    {
+      "source": "cap-blog",
+      "target": "opp-ex-002",
+      "relation": "直接匹配",
+      "strength": 2,
+      "note": "有内容整理和发布经验，可把官方指南改写成检查单。"
+    },
+    {
+      "source": "opp-ex-002",
+      "target": "opp-ex-001",
+      "relation": "可组合交付",
+      "strength": 2,
+      "note": "检查单发现的问题，可以顺带用 llms.txt 整理服务解决。"
+    },
+    {
+      "source": "opp-ex-002",
+      "target": "ch-direct",
+      "relation": "验证渠道",
+      "strength": 2,
+      "note": "把检查单样例发给小企业网站负责人。"
+    },
+    {
+      "source": "ch-github",
+      "target": "opp-ex-003",
+      "relation": "信息来源",
+      "strength": 3,
+      "note": "从每日热门仓库中挑选 AI Skill 项目。"
+    },
+    {
+      "source": "cap-llm",
+      "target": "opp-ex-003",
+      "relation": "直接匹配",
+      "strength": 2,
+      "note": "用大模型辅助阅读英文 README 并整理步骤。"
+    },
+    {
+      "source": "opp-ex-003",
+      "target": "ch-blog",
+      "relation": "发布渠道",
+      "strength": 3,
+      "note": "上手指南发布在技术博客上。"
+    },
+    {
+      "source": "note-license",
+      "target": "opp-ex-003",
+      "relation": "合规约束",
+      "strength": 3,
+      "note": "整理开源项目内容前确认许可证并注明出处。"
+    },
+    {
+      "source": "cap-frontend",
+      "target": "cap-blog",
+      "relation": "维护支撑",
+      "strength": 1,
+      "note": "前端能力用于维护博客页面。"
+    },
+    {
+      "source": "con-time",
+      "target": "opp-ex-001",
+      "relation": "时间可行",
+      "strength": 2,
+      "note": "一份样例可在一个周末内完成。"
+    },
+    {
+      "source": "con-time",
+      "target": "opp-ex-003",
+      "relation": "时间压力",
+      "strength": 2,
+      "note": "每周持续跟踪和写作会占用较多兼职时间。"
+    },
+    {
+      "source": "con-budget",
+      "target": "opp-ex-002",
+      "relation": "成本约束",
+      "strength": 1,
+      "note": "检查单可用免费工具完成，不需要额外付费。"
+    },
+    {
+      "source": "opp-ex-003",
+      "target": "opp-ex-001",
+      "relation": "能力迁移",
+      "strength": 1,
+      "note": "熟悉 Skill 项目的文档结构，有助于理解智能体如何读取站点说明。"
+    }
+  ]
+}

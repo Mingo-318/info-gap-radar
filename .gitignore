@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.DS_Store
+web-src/node_modules/
+web-src/dist/
+web-src/single/
+workspace/
+radar.html

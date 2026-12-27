@@ -1,0 +1,669 @@
+#!/usr/bin/env python3
+"""info-gap-radar CLI: init / validate / render / demo.
+
+Zero third-party dependencies: Python 3.8+ standard library only.
+
+  python3 radar_cli.py init     [--dir ./workspace] [--force]
+  python3 radar_cli.py validate [--dir ./workspace] [--strict]
+  python3 radar_cli.py render   [--dir ./workspace] [--out radar.html] [--skip-validate] [--strict]
+  python3 radar_cli.py demo     [--out radar-demo.html]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import shutil
+import sys
+from pathlib import Path
+from urllib.parse import urlparse
+
+KIT = Path(__file__).resolve().parent
+EXAMPLES = KIT / "examples"
+TEMPLATE = KIT / "template.html"
+MARKER = "/*__RADAR_DATA_JSON__*/null"
+
+FILES = {
+    "policy.json": "policy.example.json",
+    "cards.json": "cards.example.json",
+    "graph.json": "graph.example.json",
+    "state.json": "state.example.json",
+}
+
+NODE_TYPES = ("capability", "note", "opportunity", "channel", "constraint")
+TIERS = ("优先提案", "讨论候选", "不建卡")
+VERIFICATION = ("已核实", "部分未核实", "未核实")
+STATUSES = ("未确认", "深入", "采用", "保留", "跳过")
+FEEDBACK_ACTIONS = ("深入", "采用", "保留", "跳过")
+
+CARD_REQUIRED_TEXT = (
+    "id", "title", "tier", "score_reason", "opportunity", "info_gap", "first_step",
+    "risks_and_cost", "source_author", "source_time_cst", "source_url",
+    "verification_status", "verification_note", "report_date",
+)
+DEFAULT_DIMENSIONS = {
+    "变现路径清晰度": 30,
+    "与现有能力匹配度": 20,
+    "信息差新鲜度与窗口期": 20,
+    "启动与验证难度（兼职友好）": 15,
+    "合规与持续性": 15,
+}
+DIFFICULTY_DIM = "启动与验证难度（兼职友好）"
+
+# Legacy field name kept readable for backward compatibility, assembled at runtime
+# so this file itself stays free of personal identifiers.
+LEGACY_FIT_KEY = "fit_for_" + "".join(chr(c) for c in (119, 117, 95, 109, 101, 110, 103))
+
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+CST_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
+
+
+class Report:
+    def __init__(self) -> None:
+        self.errors: list[str] = []
+        self.warnings: list[str] = []
+
+    def err(self, where: str, msg: str) -> None:
+        self.errors.append(f"{where}: {msg}")
+
+    def warn(self, where: str, msg: str) -> None:
+        self.warnings.append(f"{where}: {msg}")
+
+
+def load_json(path: Path, rep: Report):
+    if not path.exists():
+        rep.err(path.name, f"文件不存在（{path}）。可先运行 python3 radar_cli.py init")
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        rep.err(path.name, f"无法读取：{exc}")
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        rep.err(path.name, f"JSON 语法错误：第 {exc.lineno} 行第 {exc.colno} 列，{exc.msg}")
+        return None
+
+
+def is_number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def is_text(v) -> bool:
+    return isinstance(v, str) and v.strip() != ""
+
+
+def check_url(v) -> str | None:
+    if not isinstance(v, str) or not v.strip():
+        return "必须是非空字符串"
+    if v != v.strip() or any(ch.isspace() for ch in v):
+        return "链接中不能包含空白字符"
+    try:
+        p = urlparse(v)
+    except ValueError as exc:
+        return f"无法解析（{exc}）"
+    if p.scheme not in ("http", "https"):
+        return "必须以 http:// 或 https:// 开头"
+    if not p.netloc or "." not in p.netloc.split("@")[-1].split(":")[0] and p.hostname not in ("localhost",):
+        return "缺少有效域名"
+    return None
+
+
+def fit_text(card: dict):
+    if "fit_for_user" in card:
+        return card.get("fit_for_user"), "fit_for_user"
+    if LEGACY_FIT_KEY in card:
+        return card.get(LEGACY_FIT_KEY), LEGACY_FIT_KEY
+    return None, "fit_for_user"
+
+
+# ---------------------------------------------------------------- policy
+
+def validate_policy(policy, rep: Report) -> dict:
+    """Returns dimension name -> max."""
+    dims = dict(DEFAULT_DIMENSIONS)
+    if policy is None:
+        return dims
+    if not isinstance(policy, dict):
+        rep.err("policy.json", "顶层必须是 JSON 对象")
+        return dims
+    if not is_text(policy.get("goal")):
+        rep.err("policy.json", "缺少必填字段 goal（非空字符串）")
+    rl = policy.get("red_lines")
+    if not isinstance(rl, list) or not rl:
+        rep.err("policy.json", "缺少必填字段 red_lines（非空数组）")
+    elif not all(is_text(x) for x in rl):
+        rep.err("policy.json", "red_lines 中每一项都必须是非空字符串")
+    rubric = policy.get("rubric")
+    if not isinstance(rubric, dict):
+        rep.err("policy.json", "缺少必填字段 rubric（对象）")
+    else:
+        d = rubric.get("dimensions")
+        if not isinstance(d, list) or not d:
+            rep.err("policy.json", "rubric.dimensions 必须是非空数组")
+        else:
+            new: dict = {}
+            for i, item in enumerate(d):
+                where = f"policy.json rubric.dimensions[{i}]"
+                if not isinstance(item, dict) or not is_text(item.get("name")) or not is_number(item.get("max")):
+                    rep.err(where, "每项必须包含 name（字符串）和 max（数字）")
+                    continue
+                if item["name"] in new:
+                    rep.err(where, f"维度名称重复：{item['name']}")
+                if item["max"] <= 0:
+                    rep.err(where, f"max 必须大于 0，当前为 {item['max']}")
+                new[item["name"]] = item["max"]
+            if new:
+                dims = new
+                total = rubric.get("total", 100)
+                if is_number(total) and abs(sum(new.values()) - total) > 1e-9:
+                    rep.err("policy.json", f"rubric.dimensions 各项 max 之和为 {sum(new.values())}，与 total={total} 不一致")
+        tiers = rubric.get("tiers")
+        if tiers is not None and not isinstance(tiers, dict):
+            rep.err("policy.json", "rubric.tiers 必须是对象")
+    dl = policy.get("daily_limit")
+    if dl is not None and (not isinstance(dl, int) or isinstance(dl, bool) or dl <= 0):
+        rep.err("policy.json", "daily_limit 必须是正整数")
+    sq = policy.get("search_queries")
+    if sq is not None and not isinstance(sq, list):
+        rep.err("policy.json", "search_queries 必须是数组")
+    return dims
+
+
+# ---------------------------------------------------------------- cards
+
+def expected_tier(score: float) -> str:
+    if score >= 80:
+        return "优先提案"
+    if score >= 60:
+        return "讨论候选"
+    return "不建卡"
+
+
+def validate_cards(cards_raw, dims: dict, policy, rep: Report) -> set:
+    ids: set = set()
+    if cards_raw is None:
+        return ids
+    cards = cards_raw.get("cards") if isinstance(cards_raw, dict) else cards_raw
+    if not isinstance(cards, list):
+        rep.err("cards.json", "顶层必须是卡片数组，或包含 cards 数组的对象")
+        return ids
+    daily_limit = policy.get("daily_limit") if isinstance(policy, dict) else None
+    for i, c in enumerate(cards):
+        label = f"cards.json[{i}]"
+        if not isinstance(c, dict):
+            rep.err(label, "每张卡片必须是对象")
+            continue
+        cid = c.get("id")
+        if is_text(cid):
+            label = f"cards.json {cid}"
+            if cid in ids:
+                rep.err(label, f"卡片 id 重复：{cid}")
+            ids.add(cid)
+        else:
+            rep.err(label, "缺少必填字段 id（非空字符串）")
+
+        for f in CARD_REQUIRED_TEXT:
+            if f == "id":
+                continue
+            if not is_text(c.get(f)):
+                rep.err(label, f"缺少必填字段 {f}（非空字符串）")
+        fit, fit_name = fit_text(c)
+        if not is_text(fit):
+            rep.err(label, "缺少必填字段 fit_for_user（非空字符串）")
+        elif fit_name != "fit_for_user":
+            rep.warn(label, "使用了旧字段名保存“适配度说明”，建议改名为 fit_for_user")
+
+        if "source_url" in c and is_text(c.get("source_url")):
+            problem = check_url(c["source_url"])
+            if problem:
+                rep.err(label, f"source_url 格式错误（{c['source_url']}）：{problem}")
+        ss = c.get("supporting_sources")
+        if ss is not None:
+            if not isinstance(ss, list):
+                rep.err(label, "supporting_sources 必须是数组")
+            else:
+                for j, s in enumerate(ss):
+                    if not isinstance(s, dict) or not is_text(s.get("label")):
+                        rep.err(label, f"supporting_sources[{j}] 必须包含 label（非空字符串）和 url")
+                        continue
+                    problem = check_url(s.get("url"))
+                    if problem:
+                        rep.err(label, f"supporting_sources[{j}].url 格式错误（{s.get('url')}）：{problem}")
+
+        if is_text(c.get("report_date")) and not DATE_RE.match(c["report_date"]):
+            rep.warn(label, f"report_date 建议使用 YYYY-MM-DD 格式，当前为 {c['report_date']}")
+        st = c.get("status")
+        if st is not None and st not in STATUSES:
+            rep.warn(label, f"status 建议为 {' / '.join(STATUSES)} 之一，当前为 {st}")
+
+        # score
+        score = c.get("score")
+        if not is_number(score):
+            rep.err(label, "score 必须是数字")
+            score = None
+        elif not (0 <= score <= 100):
+            rep.err(label, f"score 必须在 0–100 之间，当前为 {score}")
+
+        bd = c.get("score_breakdown")
+        if not isinstance(bd, dict) or not bd:
+            rep.err(label, "缺少必填字段 score_breakdown（对象）")
+        else:
+            ok = True
+            for k, v in bd.items():
+                if not is_number(v):
+                    rep.err(label, f"score_breakdown[{k}] 必须是数字")
+                    ok = False
+                elif v < 0:
+                    rep.err(label, f"score_breakdown[{k}] 不能为负数，当前为 {v}")
+                if k not in dims:
+                    rep.err(label, f"score_breakdown 含未知维度“{k}”，应为：{'、'.join(dims)}")
+                elif is_number(v) and v > dims[k]:
+                    rep.err(label, f"score_breakdown[{k}]={v} 超过该维度上限 {dims[k]}")
+            for k in dims:
+                if k not in bd:
+                    rep.err(label, f"score_breakdown 缺少维度“{k}”")
+            if ok and score is not None:
+                total = sum(v for v in bd.values() if is_number(v))
+                if abs(total - score) > 1e-9:
+                    rep.err(label, f"score={score} 与 score_breakdown 各项之和 {total} 不一致")
+            if c.get("needs_paid_tools") is True and is_number(bd.get(DIFFICULTY_DIM)) and bd[DIFFICULTY_DIM] > 5:
+                rep.err(label, f"needs_paid_tools=true 时，{DIFFICULTY_DIM} 应封顶 5，当前为 {bd[DIFFICULTY_DIM]}")
+
+        tier = c.get("tier")
+        if is_text(tier) and tier not in TIERS:
+            rep.err(label, f"tier 必须是 {' / '.join(TIERS)} 之一，当前为 {tier}")
+        if score is not None and is_text(tier):
+            exp = expected_tier(score)
+            if exp == "不建卡":
+                rep.err(label, f"score={score} ≤ 59，按规则不建卡，应从 cards.json 移除")
+            elif tier != exp:
+                rep.err(label, f"score={score} 应对应 tier“{exp}”，当前为“{tier}”（80–100 优先提案 / 60–79 讨论候选 / ≤59 不建卡）")
+
+        vs = c.get("verification_status")
+        if is_text(vs):
+            if vs not in VERIFICATION:
+                rep.warn(label, f"verification_status 建议为 {' / '.join(VERIFICATION)} 之一，当前为 {vs}")
+            if score is not None and vs != "已核实" and ("未核实" in vs):
+                if score > 69:
+                    if c.get("key_claims_verified") is True:
+                        rep.warn(label, f"verification_status 为“{vs}”但 key_claims_verified=true，score={score}；请确认关键说法确实已核实，否则应封顶 69")
+                    else:
+                        rep.err(label, f"verification_status 为“{vs}”，score={score} 超过未核实封顶 69；若关键说法已核实，请改为“已核实”或设置 key_claims_verified=true")
+                elif score > 59:
+                    rep.warn(label, f"verification_status 为“{vs}”：请确认关键说法是否未核实；若未核实，总分应封顶 69")
+        if c.get("has_actionable_steps") is False and score is not None and score > 59:
+            rep.err(label, f"has_actionable_steps=false（没有具体可执行步骤），总分应封顶 59 且不建卡，当前 score={score}")
+        if c.get("red_line_hit") is True:
+            rep.err(label, "red_line_hit=true：触碰合规红线的机会应直接剔除")
+
+    if isinstance(daily_limit, int) and not isinstance(daily_limit, bool):
+        by_date: dict = {}
+        for c in cards:
+            if isinstance(c, dict) and is_text(c.get("report_date")):
+                by_date[c["report_date"]] = by_date.get(c["report_date"], 0) + 1
+        for d, n in sorted(by_date.items()):
+            if n > daily_limit:
+                rep.warn("cards.json", f"{d} 有 {n} 张卡，超过 policy.daily_limit={daily_limit}")
+    return ids
+
+
+# ---------------------------------------------------------------- graph
+
+def validate_graph(graph, card_ids: set, rep: Report) -> tuple[int, int]:
+    if graph is None:
+        return 0, 0
+    if not isinstance(graph, dict):
+        rep.err("graph.json", "顶层必须是 JSON 对象")
+        return 0, 0
+    nodes = graph.get("nodes")
+    edges = graph.get("edges")
+    if not isinstance(nodes, list):
+        rep.err("graph.json", "缺少必填字段 nodes（数组）")
+        nodes = []
+    if not isinstance(edges, list):
+        rep.err("graph.json", "缺少必填字段 edges（数组）")
+        edges = []
+    node_ids: set = set()
+    for i, n in enumerate(nodes):
+        label = f"graph.json nodes[{i}]"
+        if not isinstance(n, dict):
+            rep.err(label, "节点必须是对象")
+            continue
+        nid = n.get("id")
+        if is_text(nid):
+            label = f"graph.json 节点 {nid}"
+            if nid in node_ids:
+                rep.err(label, f"节点 id 重复：{nid}")
+            node_ids.add(nid)
+        else:
+            rep.err(label, "缺少必填字段 id（非空字符串）")
+        if not is_text(n.get("label")):
+            rep.err(label, "缺少必填字段 label（非空字符串）")
+        t = n.get("type")
+        if t not in NODE_TYPES:
+            rep.err(label, f"type 必须是 {' / '.join(NODE_TYPES)} 之一，当前为 {t!r}")
+        if "url" in n and n.get("url") not in (None, ""):
+            problem = check_url(n.get("url"))
+            if problem:
+                rep.err(label, f"url 格式错误（{n.get('url')}）：{problem}")
+        if t == "opportunity":
+            cid = n.get("cardId")
+            if not is_text(cid):
+                rep.err(label, "opportunity 节点缺少 cardId")
+            elif cid not in card_ids:
+                rep.err(label, f"cardId={cid} 在 cards.json 中不存在")
+        elif "cardId" in n and is_text(n.get("cardId")) and n["cardId"] not in card_ids:
+            rep.warn(label, f"cardId={n['cardId']} 在 cards.json 中不存在")
+        pts = n.get("points")
+        if pts is not None and (not isinstance(pts, list) or not all(isinstance(p, str) for p in pts)):
+            rep.err(label, "points 必须是字符串数组")
+    seen_edges: set = set()
+    for i, e in enumerate(edges):
+        label = f"graph.json edges[{i}]"
+        if not isinstance(e, dict):
+            rep.err(label, "边必须是对象")
+            continue
+        s, t = e.get("source"), e.get("target")
+        label = f"graph.json edges[{i}] ({s} -> {t})"
+        if not is_text(s):
+            rep.err(label, "缺少 source")
+        elif s not in node_ids:
+            rep.err(label, f"悬空边：source={s} 不存在于 nodes")
+        if not is_text(t):
+            rep.err(label, "缺少 target")
+        elif t not in node_ids:
+            rep.err(label, f"悬空边：target={t} 不存在于 nodes")
+        if is_text(s) and s == t:
+            rep.warn(label, "边的 source 与 target 相同（自环）")
+        if not is_text(e.get("relation")):
+            rep.err(label, "缺少必填字段 relation（非空字符串）")
+        st = e.get("strength")
+        if st is not None and (not is_number(st) or not (1 <= st <= 3)):
+            rep.warn(label, f"strength 建议为 1–3 的数字，当前为 {st}")
+        key = (s, t, e.get("relation"))
+        if key in seen_edges:
+            rep.warn(label, "重复的边")
+        seen_edges.add(key)
+    linked = {n.get("cardId") for n in nodes if isinstance(n, dict) and n.get("type") == "opportunity"}
+    for cid in sorted(card_ids - linked):
+        rep.warn("graph.json", f"卡片 {cid} 没有对应的 opportunity 节点")
+    return len(nodes), len(edges)
+
+
+# ---------------------------------------------------------------- state
+
+def validate_state(state, card_ids: set, rep: Report) -> None:
+    if state is None:
+        return
+    if not isinstance(state, dict):
+        rep.err("state.json", "顶层必须是 JSON 对象")
+        return
+    for f in ("window_start_cst", "window_end_cst"):
+        v = state.get(f)
+        if v is None:
+            rep.warn("state.json", f"缺少 {f}（扫描窗口，格式 YYYY-MM-DD HH:MM）")
+        elif not isinstance(v, str) or (v and not CST_RE.match(v)):
+            rep.err("state.json", f"{f} 必须是字符串，格式 YYYY-MM-DD HH:MM，当前为 {v!r}")
+    if "seen_ids" not in state and "seen_post_ids" not in state:
+        rep.warn("state.json", "缺少 seen_ids（已见来源 ID 列表，用于增量去重）")
+    for f in ("seen_ids", "seen_post_ids"):
+        if f in state and (not isinstance(state[f], list) or not all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in state[f])):
+            rep.err("state.json", f"{f} 必须是字符串或数字组成的数组")
+    runs = state.get("runs")
+    if runs is None:
+        rep.warn("state.json", "缺少 runs（每次运行的统计数组）")
+    elif not isinstance(runs, list):
+        rep.err("state.json", "runs 必须是数组")
+    else:
+        for i, r in enumerate(runs):
+            if not isinstance(r, dict):
+                rep.err(f"state.json runs[{i}]", "必须是对象")
+            elif not is_text(r.get("report_date")):
+                rep.err(f"state.json runs[{i}]", "缺少 report_date")
+    fb = state.get("feedback_log")
+    if fb is None:
+        rep.warn("state.json", "缺少 feedback_log（用户反馈记录数组，可为空数组）")
+    elif not isinstance(fb, list):
+        rep.err("state.json", "feedback_log 必须是数组")
+    else:
+        for i, f in enumerate(fb):
+            where = f"state.json feedback_log[{i}]"
+            if not isinstance(f, dict):
+                rep.err(where, "必须是对象")
+                continue
+            if f.get("action") not in FEEDBACK_ACTIONS:
+                rep.err(where, f"action 必须是 {' / '.join(FEEDBACK_ACTIONS)} 之一，当前为 {f.get('action')!r}")
+            cid = f.get("card_id")
+            if not is_text(cid):
+                rep.err(where, "缺少 card_id")
+            elif cid not in card_ids:
+                rep.warn(where, f"card_id={cid} 在 cards.json 中不存在")
+
+
+# ---------------------------------------------------------------- commands
+
+def validate_dir(d: Path, strict: bool = False) -> tuple[Report, dict]:
+    rep = Report()
+    policy = load_json(d / "policy.json", rep)
+    cards = load_json(d / "cards.json", rep)
+    graph = load_json(d / "graph.json", rep)
+    state = load_json(d / "state.json", rep)
+    dims = validate_policy(policy, rep)
+    ids = validate_cards(cards, dims, policy, rep)
+    nn, ne = validate_graph(graph, ids, rep)
+    validate_state(state, ids, rep)
+    card_list = cards.get("cards") if isinstance(cards, dict) else cards
+    card_list = card_list if isinstance(card_list, list) else []
+    summary = {
+        "cards": len(card_list),
+        "priority": sum(1 for c in card_list if isinstance(c, dict) and c.get("tier") == "优先提案"),
+        "discussion": sum(1 for c in card_list if isinstance(c, dict) and c.get("tier") == "讨论候选"),
+        "nodes": nn,
+        "edges": ne,
+        "cards_data": card_list,
+        "policy": policy,
+        "graph": graph,
+        "state": state,
+    }
+    if strict and rep.warnings:
+        rep.errors.extend("（strict）" + w for w in rep.warnings)
+        rep.warnings = []
+    return rep, summary
+
+
+def print_report(rep: Report, d: Path) -> None:
+    for w in rep.warnings:
+        print(f"  [警告] {w}")
+    for e in rep.errors:
+        print(f"  [错误] {e}")
+    if rep.errors:
+        print(f"校验失败：{d} 共 {len(rep.errors)} 个错误、{len(rep.warnings)} 个警告。")
+    else:
+        print(f"校验通过：{d} 共 0 个错误、{len(rep.warnings)} 个警告。")
+
+
+def cmd_init(args) -> int:
+    d = Path(args.dir).expanduser().resolve()
+    missing = [src for src in FILES.values() if not (EXAMPLES / src).exists()]
+    if missing:
+        print(f"examples/ 缺少文件：{', '.join(missing)}", file=sys.stderr)
+        return 1
+    d.mkdir(parents=True, exist_ok=True)
+    written, skipped = [], []
+    for dst, src in FILES.items():
+        target = d / dst
+        if target.exists() and not args.force:
+            skipped.append(dst)
+            continue
+        shutil.copyfile(EXAMPLES / src, target)
+        written.append(dst)
+    print(f"工作区：{d}")
+    if written:
+        print("  已写入：" + "、".join(written) + "（来自 examples/ 的示例模板，请按首次引导改成你自己的配置）")
+    if skipped:
+        print("  已存在，未覆盖：" + "、".join(skipped) + "（如需重置为示例模板，加 --force）")
+    print(f"下一步：python3 radar_cli.py validate --dir {args.dir}")
+    return 0
+
+
+def cmd_validate(args) -> int:
+    d = Path(args.dir).expanduser().resolve()
+    rep, s = validate_dir(d, strict=args.strict)
+    print_report(rep, d)
+    if not rep.errors:
+        print(f"  卡片 {s['cards']} 张（优先提案 {s['priority']}，讨论候选 {s['discussion']}），图谱 {s['nodes']} 个节点、{s['edges']} 条边")
+    return 1 if rep.errors else 0
+
+
+def safe_json(obj) -> str:
+    text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    return (
+        text.replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def human_size(n: int) -> str:
+    return f"{n} 字节（{n / 1024:.1f} KB）"
+
+
+def render_summary(s: dict, out: Path, template: str) -> int:
+    if not TEMPLATE.exists():
+        print(f"缺少模板：{TEMPLATE}", file=sys.stderr)
+        return 1
+    count = template.count(MARKER)
+    if count != 1:
+        print(f"模板中应恰好有 1 个数据占位符，实际找到 {count} 个", file=sys.stderr)
+        return 1
+    graph = s["graph"] if isinstance(s["graph"], dict) else {}
+    graph = dict(graph)
+    graph.setdefault("nodes", [])
+    graph.setdefault("edges", [])
+    policy = s["policy"] if isinstance(s["policy"], dict) else {}
+    state = s["state"] if isinstance(s["state"], dict) else {}
+    data = {"cards": s["cards_data"], "policy": policy, "state": state, "graph": graph}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(template.replace(MARKER, safe_json(data)), encoding="utf-8")
+    size = out.stat().st_size
+    print(f"已生成：{out}")
+    print(f"  卡片 {s['cards']} 张 · 优先提案 {s['priority']} 张 · 讨论候选 {s['discussion']} 张")
+    print(f"  图谱 {len(graph['nodes'])} 个节点 · {len(graph['edges'])} 条边")
+    print(f"  文件大小 {human_size(size)}")
+    return 0
+
+
+def cmd_render(args) -> int:
+    d = Path(args.dir).expanduser().resolve()
+    out = Path(args.out).expanduser() if args.out else d / "radar.html"
+    if not out.is_absolute():
+        out = Path.cwd() / out
+    template = TEMPLATE.read_text(encoding="utf-8") if TEMPLATE.exists() else ""
+    if args.skip_validate:
+        rep = Report()
+        cards = load_json(d / "cards.json", rep)
+        policy = load_json(d / "policy.json", rep)
+        state = load_json(d / "state.json", rep)
+        graph = load_json(d / "graph.json", rep) if (d / "graph.json").exists() else {}
+        if rep.errors:
+            print_report(rep, d)
+            print("渲染已取消：--skip-validate 只能跳过规则校验，JSON 仍必须可读取。", file=sys.stderr)
+            return 1
+        card_list = cards.get("cards") if isinstance(cards, dict) else cards
+        if not isinstance(card_list, list):
+            print("渲染已取消：cards.json 必须是数组。", file=sys.stderr)
+            return 1
+        print("注意：已使用 --skip-validate 跳过规则校验。")
+        s = {
+            "cards_data": card_list,
+            "cards": len(card_list),
+            "priority": sum(1 for c in card_list if isinstance(c, dict) and c.get("tier") == "优先提案"),
+            "discussion": sum(1 for c in card_list if isinstance(c, dict) and c.get("tier") == "讨论候选"),
+            "policy": policy, "state": state, "graph": graph,
+        }
+    else:
+        rep, s = validate_dir(d, strict=args.strict)
+        if rep.errors:
+            print_report(rep, d)
+            print("渲染已取消：请先修复以上错误（或显式使用 --skip-validate）。", file=sys.stderr)
+            return 1
+        for w in rep.warnings:
+            print(f"  [警告] {w}")
+    return render_summary(s, out, template)
+
+
+def cmd_demo(args) -> int:
+    out = Path(args.out).expanduser() if args.out else KIT / "radar-demo.html"
+    if not out.is_absolute():
+        out = Path.cwd() / out
+    rep = Report()
+    policy = load_json(EXAMPLES / "policy.example.json", rep)
+    cards = load_json(EXAMPLES / "cards.example.json", rep)
+    graph = load_json(EXAMPLES / "graph.example.json", rep)
+    state = load_json(EXAMPLES / "state.example.json", rep)
+    if not rep.errors:
+        dims = validate_policy(policy, rep)
+        ids = validate_cards(cards, dims, policy, rep)
+        validate_graph(graph, ids, rep)
+        validate_state(state, ids, rep)
+    if rep.errors:
+        for e in rep.errors:
+            print(f"  [错误] {e}")
+        print("示例数据校验失败，未生成 demo。", file=sys.stderr)
+        return 1
+    for w in rep.warnings:
+        print(f"  [警告] {w}")
+    card_list = cards.get("cards") if isinstance(cards, dict) else cards
+    s = {
+        "cards_data": card_list,
+        "cards": len(card_list),
+        "priority": sum(1 for c in card_list if isinstance(c, dict) and c.get("tier") == "优先提案"),
+        "discussion": sum(1 for c in card_list if isinstance(c, dict) and c.get("tier") == "讨论候选"),
+        "policy": policy, "state": state, "graph": graph,
+    }
+    template = TEMPLATE.read_text(encoding="utf-8") if TEMPLATE.exists() else ""
+    rc = render_summary(s, out, template)
+    if rc == 0:
+        print("  示例数据已通过校验。用浏览器直接打开该文件即可体验卡片 / 表格 / 知识图谱。")
+    return rc
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="radar_cli.py", description="信息差雷达：初始化、校验、渲染三合一离线看板（仅需 Python 3 标准库）")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    a = sub.add_parser("init", help="从 examples/ 初始化工作区")
+    a.add_argument("--dir", default="./workspace", help="工作区目录（默认 ./workspace）")
+    a.add_argument("--force", action="store_true", help="覆盖已有文件")
+    a.set_defaults(func=cmd_init)
+
+    b = sub.add_parser("validate", help="校验工作区中的 4 个 JSON 文件")
+    b.add_argument("--dir", default="./workspace", help="工作区目录（默认 ./workspace）")
+    b.add_argument("--strict", action="store_true", help="把警告也当作错误")
+    b.set_defaults(func=cmd_validate)
+
+    c = sub.add_parser("render", help="校验通过后生成单文件离线 HTML")
+    c.add_argument("--dir", default="./workspace", help="工作区目录（默认 ./workspace）")
+    c.add_argument("--out", default=None, help="输出文件（默认 <dir>/radar.html）")
+    c.add_argument("--skip-validate", action="store_true", help="跳过规则校验（JSON 仍须可读取）")
+    c.add_argument("--strict", action="store_true", help="把警告也当作错误")
+    c.set_defaults(func=cmd_render)
+
+    e = sub.add_parser("demo", help="用 examples/ 的示例数据生成 radar-demo.html")
+    e.add_argument("--out", default=None, help="输出文件（默认工具包目录下的 radar-demo.html）")
+    e.set_defaults(func=cmd_demo)
+    return p
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

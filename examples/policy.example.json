@@ -1,0 +1,104 @@
+{
+  "version": "v1",
+  "updated": "2026-12-27",
+  "example": true,
+  "profile": {
+    "skills_and_assets": [
+      "会写前端和小工具（示例）",
+      "能用大模型做内容整理与自动化脚本（示例）",
+      "有一个持续更新的技术博客（示例）"
+    ],
+    "weekly_hours": 8,
+    "budget_cny_per_month": 300,
+    "target": "兼职可验证、启动成本低、能在 1–2 周内拿到第一笔付费反馈的服务或小产品",
+    "price_preference": "单笔 300–3000 元的小额服务优先，其次是低价订阅工具"
+  },
+  "goal": "为使用者寻找可转化为收入的信息差：不限定行业，优先已有人付费的真实需求、新平台早期红利、海外已跑通但本地尚未饱和的玩法，以及带具体步骤的实操拆解。",
+  "red_lines": [
+    "侵犯版权或抄袭他人材料",
+    "虚假人设或冒用他人身份",
+    "欺骗性宣传（夸大效果、虚构案例或收入）",
+    "多账号矩阵、垃圾营销或买粉",
+    "违规自动化、绕过平台风控或实人认证",
+    "倒卖账号、API Key 或 Token",
+    "规避备案或违反平台规则",
+    "深度伪造、换脸或越狱类工具"
+  ],
+  "search_queries": [
+    {
+      "angle": "已验证收入的独立开发 / 小工具",
+      "queries": [
+        "(\"MRR\" OR \"paying customers\") (micro-SaaS OR \"chrome extension\" OR \"solo founder\")",
+        "(\"side project\" OR \"indie hacker\") (\"per month\" OR \"/mo\") (tool OR SaaS)"
+      ]
+    },
+    {
+      "angle": "新平台 / 新生态早期红利",
+      "queries": [
+        "(\"skill\" OR MCP OR \"agent marketplace\") (launch OR monetize OR paid)",
+        "(GEO OR \"AI search\" OR \"AI Overviews\") (clients OR service OR audit)"
+      ]
+    },
+    {
+      "angle": "真实付费需求与抱怨",
+      "queries": [
+        "(\"I would pay\" OR \"would pay for\" OR \"looking for a tool\")",
+        "(接单 OR 外包 OR 需求) (网站 OR 自动化 OR 文档)"
+      ]
+    },
+    {
+      "angle": "带步骤的实操拆解",
+      "queries": [
+        "(拆解 OR 复盘) (变现 OR 收入 OR 接单) (AI OR 出海)",
+        "(\"first sale\" OR \"first paying customer\") (built OR launched) (AI OR tool)"
+      ]
+    }
+  ],
+  "supplement_sources": [
+    "Product Hunt 每日榜",
+    "Indie Hackers",
+    "GitHub Trending 与项目 README",
+    "Reddit 公开帖子",
+    "小红书 / 即刻公开页面",
+    "厂商官网与官方文档"
+  ],
+  "rubric": {
+    "total": 100,
+    "dimensions": [
+      {
+        "name": "变现路径清晰度",
+        "max": 30
+      },
+      {
+        "name": "与现有能力匹配度",
+        "max": 20
+      },
+      {
+        "name": "信息差新鲜度与窗口期",
+        "max": 20
+      },
+      {
+        "name": "启动与验证难度（兼职友好）",
+        "max": 15
+      },
+      {
+        "name": "合规与持续性",
+        "max": 15
+      }
+    ],
+    "hard_caps": [
+      "没有具体可执行步骤：总分封顶 59，不建卡",
+      "关键说法或当前可用性未核实：总分封顶 69",
+      "需要明显额外付费工具、前期资金或难办的权限：启动与验证难度封顶 5",
+      "触碰合规红线：直接剔除"
+    ],
+    "tiers": {
+      "优先提案": "80-100",
+      "讨论候选": "60-79",
+      "不建卡": "<=59"
+    }
+  },
+  "daily_limit": 5,
+  "dedup": "按来源 ID 去重，已见 ID 记录在 state.json 的 seen_ids；本轮失败时不推进扫描时间窗",
+  "feedback": "用户回复 深入 / 采用 / 保留 / 跳过（写原因），记入 state.json 的 feedback_log，每周复盘调整搜索词和权重；修改 policy.json 前须经用户确认"
+}
