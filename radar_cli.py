@@ -16,6 +16,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -562,13 +563,16 @@ def render_summary(s: dict, out: Path, template: str) -> int:
     data = {"cards": s["cards_data"], "policy": policy, "state": state, "graph": graph}
     tmp = None
     try:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=out.parent,
+        target_path = out.resolve() if out.is_symlink() else out
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target_path.parent,
                                          suffix=".tmp", delete=False) as f:
             tmp = Path(f.name)
             f.write(template.replace(MARKER, safe_json(data)))
+        mode = stat.S_IMODE(target_path.stat().st_mode) if target_path.exists() else 0o644
+        os.chmod(tmp, mode)
         size = tmp.stat().st_size
-        os.replace(tmp, out)
+        os.replace(tmp, target_path)
         tmp = None
     except (OSError, UnicodeError) as exc:
         return render_failure(out, f"写入 {out} 失败：{exc}")

@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import stat
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -174,3 +175,33 @@ class VerificationTests(unittest.TestCase):
                         self.assertIn("未更新", self.stderr.getvalue())
                         if case != "validation":
                             self.assertIn(case + " failed", self.stderr.getvalue())
+
+    def test_render_new_file_mode(self):
+        path = self.directory / "radar.html"
+        self.assertFalse(path.exists())
+        self.cli("render", 0)
+        self.assertTrue(path.is_file())
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
+
+    def test_render_preserves_existing_mode(self):
+        path = self.directory / "radar.html"
+        for mode in (0o644, 0o640):
+            with self.subTest(mode=oct(mode)):
+                self.cli("render", 0)
+                os.chmod(path, mode)
+                self.cli("render", 0)
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode)
+                self.assertIn("EX-001", path.read_text(encoding="utf-8"))
+
+    def test_render_preserves_symlink(self):
+        target = self.directory / "dashboard.html"
+        target.write_text("old dashboard", encoding="utf-8")
+        os.chmod(target, 0o640)
+        link = self.directory / "radar-link.html"
+        link.symlink_to(target)
+        self.cli("render", 0, "--out", str(link))
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(link.resolve(), target.resolve())
+        self.assertIn("EX-001", target.read_text(encoding="utf-8"))
+        self.assertNotEqual(target.read_text(encoding="utf-8"), "old dashboard")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
