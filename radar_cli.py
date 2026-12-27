@@ -561,9 +561,17 @@ def render_summary(s: dict, out: Path, template: str) -> int:
     policy = s["policy"] if isinstance(s["policy"], dict) else {}
     state = s["state"] if isinstance(s["state"], dict) else {}
     data = {"cards": s["cards_data"], "policy": policy, "state": state, "graph": graph}
+    target_path = out
+    if out.is_symlink():
+        try:
+            target_path = out.resolve()
+            if target_path.is_symlink():
+                raise OSError("软链接循环")
+        except (OSError, RuntimeError) as exc:
+            print(f"渲染已取消：无法解析软链接 {out}：{exc}", file=sys.stderr)
+            return 1
     tmp = None
     try:
-        target_path = out.resolve() if out.is_symlink() else out
         target_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target_path.parent,
                                          suffix=".tmp", delete=False) as f:
@@ -575,10 +583,9 @@ def render_summary(s: dict, out: Path, template: str) -> int:
             else:
                 current_umask = os.umask(0o077)
                 try:
-                    os.umask(current_umask)
+                    mode = 0o666 & ~current_umask
                 finally:
                     os.umask(current_umask)
-                mode = 0o666 & ~current_umask
             os.chmod(tmp, mode)
         size = tmp.stat().st_size
         os.replace(tmp, target_path)
