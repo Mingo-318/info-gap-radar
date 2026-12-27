@@ -82,7 +82,7 @@ class VerificationTests(unittest.TestCase):
         self.assertTrue((self.directory / "radar.html").is_file())
         self.assertIn("卡片 3 张 · 优先提案 1 张", output)
         strict = self.cli("validate", 1, "--strict")
-        self.assertEqual(strict.count("[错误]"), 2)
+        self.assertEqual(strict.count("[错误]"), 3)
         for cid in ("EX-002", "EX-003"):
             self.assertIn(f"[警告] cards.json {cid}", output)
             self.assertIn(f"（strict）cards.json {cid}", strict)
@@ -125,6 +125,116 @@ class VerificationTests(unittest.TestCase):
                 self.change("已核实", **{field: value})
                 self.assertIn(field + "=" + str(value).lower(), self.cli("validate", 1))
                 self.cards[0][field] = not value
+
+    def test_blank_and_example(self):
+        self.assertIn("示例数据", self.cli("validate", 0))
+        self.cli("init", 0, "--blank")
+        self.assertEqual(len(json.loads(self.path.read_text(encoding="utf-8"))), 3)
+        self.cli("init", 0, "--blank", "--force")
+        self.cli("validate", 0, "--strict")
+        self.assertEqual(json.loads(self.path.read_text()), [])
+        self.assertEqual(json.loads((self.directory / "policy.json").read_text(encoding="utf-8"))["profile"], {})
+        self.cli("render", 0)
+        self.assertIn("本期无新增", self.cli("brief", 0))
+        self.assertIn("暂无反馈", self.cli("review", 0))
+
+    def test_duplicate_source(self):
+        self.cards[0]["source_url"] = "https://example.org/post?id=1&utm_medium=email"
+        self.cards[1]["source_url"] = "https://EXAMPLE.org/post?utm_source=x&id=1#comments"
+        self.cards[2]["source_url"] = "https://example.org/post?id=2"
+        self.path.write_text(json.dumps(self.cards))
+        result = self.cli("validate", 0)
+        self.assertRegex(result, r"EX-002.*重复来源.*EX-001")
+        self.assertEqual(result.count("重复来源"), 1)
+
+    def test_invalid_report_filters(self):
+        self.cli("brief", 1, "--date", "2026-02-30")
+        self.cli("review", 1, "--days", "0")
+
+    def test_brief_only_latest_run(self):
+        self.cards[0]["report_date"] = "2026-12-26"
+        self.path.write_text(json.dumps(self.cards))
+        brief = self.cli("brief", 0)
+        self.assertNotIn("EX-001", brief)
+        self.assertIn("EX-002", brief)
+        self.assertIn(self.cards[1]["source_url"], brief)
+        self.assertIn("EX-001", self.cli("brief", 0, "--date", "2026-12-26"))
+        self.assertIn("本期无新增", self.cli("brief", 0, "--date", "2026-12-28"))
+
+    def test_english_feedback(self):
+        self.cli("feedback", 0, "--text", "Explore EX-001; Save EX-002; Adopt EX-003")
+        self.cli("feedback", 0, "--card", "EX-001", "--action", "Skip", "--reason", "Cost")
+        cards = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual([c["status"] for c in cards], ["跳过", "保留", "采用"])
+        self.cli("validate", 0)
+
+    def test_public_demo_isolated(self):
+        out = self.directory / "index.html"
+        self.change("已核实", title="PRIVATE_WORKSPACE_SENTINEL")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(radar_cli.main(["demo", "--out", str(out)]), 0)
+        html = out.read_text(encoding="utf-8")
+        self.assertNotIn("PRIVATE_WORKSPACE_SENTINEL", html)
+        data, _ = json.JSONDecoder().raw_decode(html.split("window.__RADAR_DATA__ = ", 1)[1])
+        for lang in (data, data["demoEn"]):
+            self.assertTrue(lang["state"]["example"])
+            self.assertEqual([c["id"] for c in lang["cards"]], ["EX-001", "EX-002", "EX-003"])
+            self.assertTrue(all(c["example"] for c in lang["cards"]))
+        self.cli("render", 0)
+        private = (self.directory / "radar.html").read_text(encoding="utf-8")
+        self.assertIn("PRIVATE_WORKSPACE_SENTINEL", private)
+        self.assertNotIn('property="og:image"', private)
+
+    def test_feedback_and_review(self):
+        state = self.directory / "state.json"
+        data = json.loads(state.read_text(encoding="utf-8"))
+        data["feedback_log"] = [dict(date="2001-01-01", card_id="EX-003", action="深入", reason="旧记录")]
+        state.write_text(json.dumps(data))
+        self.path.write_text(json.dumps({"cards": self.cards, "extra": 42}))
+        self.cli("feedback", 0, "--text", "采用 EX-001；保留 EX-002")
+        self.cli("feedback", 0, "--text", "采用 EX-001；保留 EX-002")
+        self.cli("feedback", 0, "--card", "EX-002", "--action", "跳过", "--reason", "预算不足")
+        self.cli("validate", 0)
+        result = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(result["extra"], 42)
+        self.assertEqual(result["cards"][1]["status"], "跳过")
+        self.assertEqual(len(json.loads(state.read_text(encoding="utf-8"))["feedback_log"]), 4)
+        review = self.cli("review", 0, "--days", "7")
+        self.assertIn("预算不足", review)
+        self.assertIn("采用 1", review)
+        self.assertIn("深入 0", review)
+        self.assertIn("33.3%", review)
+
+    def test_feedback_failure_no_changes(self):
+        state = self.directory / "state.json"
+        before = (state.read_bytes(), self.path.read_bytes())
+        for text in ("采用 EX-001；跳过 missing", "无效 EX-001", "采用 EX-001；跳过 EX-001"):
+            self.cli("feedback", 1, "--text", text)
+        replace = os.replace
+
+        def fail_second(src, dst):
+            if Path(dst) == state:
+                raise PermissionError("locked")
+            replace(src, dst)
+
+        with patch("os.replace", side_effect=fail_second):
+            self.cli("feedback", 1, "--text", "采用 EX-001")
+        self.assertEqual(before, (state.read_bytes(), self.path.read_bytes()))
+        self.path.write_text("{")
+        self.cli("feedback", 1, "--text", "采用 EX-001")
+        self.assertEqual(state.read_bytes(), before[0])
+        self.assertEqual(self.path.read_text(), "{")
+
+    def test_readonly_preview(self):
+        self.cards[0]["title"] = "A <script>alert(1)</script> & B"
+        self.change("已核实")
+        self.cli("render", 0)
+        html = (self.directory / "radar.html").read_text(encoding="utf-8")
+        preview = html.split('<div id="root">', 1)[1].split("</div>", 1)[0]
+        self.assertIn("A &lt;script&gt;alert(1)&lt;/script&gt; &amp; B", preview)
+        self.assertIn("部分未核实", preview)
+        self.assertIn("最小验证一步", preview)
+        self.assertEqual(preview.count("<article"), len(self.cards))
 
     def test_atomic_render(self):
         create = tempfile.NamedTemporaryFile

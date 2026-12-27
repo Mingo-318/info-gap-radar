@@ -1,0 +1,420 @@
+{
+  "cards": [
+    {
+      "id": "EX-001",
+      "title": "Offer a Markdown edition of a developer docs site",
+      "score": 82,
+      "tier": "优先提案",
+      "score_breakdown": {
+        "变现路径清晰度": 24,
+        "与现有能力匹配度": 17,
+        "信息差新鲜度与窗口期": 16,
+        "启动与验证难度（兼职友好）": 13,
+        "合规与持续性": 12
+      },
+      "score_reason": "The deliverable is easy to demonstrate and fits a weekend. Paid demand still needs a test.",
+      "opportunity": "Package a short index and clean Markdown pages for a documentation team. Include a repeatable update script. Ask a maintainer whether the time saved justifies paying for ongoing updates.",
+      "info_gap": "Some developer tools need clean text. Many small docs sites only offer HTML.",
+      "fit_for_user": "You already write scripts and publish a technical blog. A sample can double as a portfolio piece.",
+      "first_step": "Convert one page of your own docs and compare both versions.",
+      "risks_and_cost": "The format is a proposal. Do not promise search visibility or reuse third-party content without permission.",
+      "source_author": "llms.txt proposal",
+      "source_handle": "llmstxt.org",
+      "source_time_cst": "2026-12-27 10:00",
+      "metrics": "Illustrative data",
+      "source_url": "https://llmstxt.org/",
+      "verification_status": "已核实",
+      "verification_note": "The proposal describes the format. This fictional example provides no evidence of sales.",
+      "supporting_sources": [
+        {
+          "label": "Google Search Central",
+          "url": "https://developers.google.com/search/docs/appearance/ai-features"
+        }
+      ],
+      "report_date": "2026-12-27",
+      "status": "未确认",
+      "example": true
+    },
+    {
+      "id": "EX-002",
+      "title": "Test a one-page AI search audit for small businesses",
+      "score": 68,
+      "tier": "讨论候选",
+      "score_breakdown": {
+        "变现路径清晰度": 20,
+        "与现有能力匹配度": 15,
+        "信息差新鲜度与窗口期": 13,
+        "启动与验证难度（兼职友好）": 11,
+        "合规与持续性": 9
+      },
+      "score_reason": "Low setup cost and a clear test. Willingness to pay and any impact on search are unverified.",
+      "opportunity": "Translate public search guidance into a short report. Link each finding to a page and explain how the owner can check it independently.",
+      "info_gap": "Owners hear conflicting advice about AI search. They need a short list of specific fixes.",
+      "fit_for_user": "Use your own blog to show the difference between a general tip and a page-level recommendation.",
+      "first_step": "Audit one page you own and show the checklist to three potential users.",
+      "risks_and_cost": "Recommendations take time to implement. Do not guarantee placement, traffic or AI citations.",
+      "source_author": "Google Search Central",
+      "source_handle": "developers.google.com",
+      "source_time_cst": "2026-12-27 10:00",
+      "metrics": "Illustrative data",
+      "source_url": "https://developers.google.com/search/docs/appearance/ai-features",
+      "verification_status": "部分未核实",
+      "verification_note": "The guidance is public. No customer interviews or paid projects are represented here.",
+      "supporting_sources": [
+        {
+          "label": "llms.txt proposal",
+          "url": "https://llmstxt.org/"
+        }
+      ],
+      "report_date": "2026-12-27",
+      "status": "未确认",
+      "example": true
+    },
+    {
+      "id": "EX-003",
+      "title": "Write a Chinese quickstart for a trending developer tool",
+      "score": 66,
+      "tier": "讨论候选",
+      "score_breakdown": {
+        "变现路径清晰度": 18,
+        "与现有能力匹配度": 16,
+        "信息差新鲜度与窗口期": 14,
+        "启动与验证难度（兼职友好）": 10,
+        "合规与持续性": 8
+      },
+      "score_reason": "A useful guide is feasible in a few hours. Demand for paid help is unverified.",
+      "opportunity": "Publish a short original guide with a working example and a troubleshooting section. Ask readers which setup steps still take time.",
+      "info_gap": "A new tool may have plenty of stars but no short Chinese walkthrough for a real task.",
+      "fit_for_user": "Use your technical writing and scripting skills to reproduce a specific workflow.",
+      "first_step": "Pick one repository and test its setup from a clean folder before writing.",
+      "risks_and_cost": "Trends change quickly. Check the license and attribution requirements before reusing code.",
+      "source_author": "GitHub Trending",
+      "source_handle": "github.com",
+      "source_time_cst": "2026-12-27 10:00",
+      "metrics": "Illustrative data",
+      "source_url": "https://github.com/trending",
+      "verification_status": "部分未核实",
+      "verification_note": "Trending is a discovery source. Popularity does not demonstrate revenue or willingness to pay.",
+      "supporting_sources": [],
+      "report_date": "2026-12-27",
+      "status": "未确认",
+      "example": true
+    }
+  ],
+  "policy": {
+    "version": "v1",
+    "example": true,
+    "rubric": {
+      "total": 100,
+      "dimensions": [
+        {
+          "name": "变现路径清晰度",
+          "max": 30
+        },
+        {
+          "name": "与现有能力匹配度",
+          "max": 20
+        },
+        {
+          "name": "信息差新鲜度与窗口期",
+          "max": 20
+        },
+        {
+          "name": "启动与验证难度（兼职友好）",
+          "max": 15
+        },
+        {
+          "name": "合规与持续性",
+          "max": 15
+        }
+      ],
+      "hard_caps": [
+        "No concrete first test: discard.",
+        "Unverified key facts: at most 69 points.",
+        "Significant cost or special access: ease capped at 5.",
+        "Outside your boundaries: discard."
+      ],
+      "tiers": {
+        "优先提案": "80-100",
+        "讨论候选": "60-79",
+        "不建卡": "<=59"
+      }
+    },
+    "daily_limit": 5,
+    "goal": "Find a small service you can test on a weekend using skills you already have.",
+    "red_lines": [
+      "No impersonation, spam or rights violations",
+      "No fabricated results or income claims",
+      "Respect platform rules and privacy"
+    ]
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "cap-frontend",
+        "type": "capability",
+        "label": "Frontend development",
+        "short": "Frontend development",
+        "summary": "Build a page or a small conversion script."
+      },
+      {
+        "id": "cap-llm",
+        "type": "capability",
+        "label": "AI-assisted writing",
+        "short": "AI-assisted writing",
+        "summary": "Organize source material and check every claim."
+      },
+      {
+        "id": "cap-blog",
+        "type": "capability",
+        "label": "Technical blog",
+        "short": "Technical blog",
+        "summary": "Show your work with reproducible examples."
+      },
+      {
+        "id": "note-llmstxt",
+        "type": "note",
+        "label": "llms.txt proposal",
+        "short": "llms.txt proposal",
+        "date": "2026-12-27",
+        "url": "https://llmstxt.org/",
+        "summary": "Use a Markdown index to help readers find relevant pages."
+      },
+      {
+        "id": "note-google-ai",
+        "type": "note",
+        "label": "Google Search guidance",
+        "short": "Google Search guidance",
+        "date": "2026-12-27",
+        "url": "https://developers.google.com/search/docs/appearance/ai-features",
+        "summary": "Check recommendations against the original guidance."
+      },
+      {
+        "id": "note-license",
+        "type": "note",
+        "label": "Licenses and attribution",
+        "short": "Licenses and attribution",
+        "summary": "Check terms and give credit before you reuse material."
+      },
+      {
+        "id": "opp-ex-001",
+        "type": "opportunity",
+        "label": "Docs conversion",
+        "short": "Docs conversion",
+        "cardId": "EX-001",
+        "score": 82,
+        "tier": "优先提案",
+        "url": "https://llmstxt.org/",
+        "summary": "Convert one page of your own docs and compare both versions."
+      },
+      {
+        "id": "opp-ex-002",
+        "type": "opportunity",
+        "label": "Search audit",
+        "short": "Search audit",
+        "cardId": "EX-002",
+        "score": 68,
+        "tier": "讨论候选",
+        "url": "https://developers.google.com/search/docs/appearance/ai-features",
+        "summary": "Audit one page you own and show the checklist to three potential users."
+      },
+      {
+        "id": "opp-ex-003",
+        "type": "opportunity",
+        "label": "Chinese quickstart",
+        "short": "Chinese quickstart",
+        "cardId": "EX-003",
+        "score": 66,
+        "tier": "讨论候选",
+        "url": "https://github.com/trending",
+        "summary": "Pick one repository and test its setup from a clean folder before writing."
+      },
+      {
+        "id": "ch-blog",
+        "type": "channel",
+        "label": "Blog samples",
+        "short": "Blog samples",
+        "summary": "Publish your own demonstration."
+      },
+      {
+        "id": "ch-direct",
+        "type": "channel",
+        "label": "Direct outreach",
+        "short": "Direct outreach",
+        "summary": "Ask a site owner for feedback on a specific example."
+      },
+      {
+        "id": "ch-github",
+        "type": "channel",
+        "label": "GitHub Trending",
+        "short": "GitHub Trending",
+        "url": "https://github.com/trending",
+        "summary": "Look for fresh projects with a documentation gap."
+      },
+      {
+        "id": "con-time",
+        "type": "constraint",
+        "label": "Time budget",
+        "short": "Time budget",
+        "summary": "Allow eight hours per week."
+      },
+      {
+        "id": "con-budget",
+        "type": "constraint",
+        "label": "Tool budget",
+        "short": "Tool budget",
+        "summary": "Keep monthly costs below CNY 300."
+      }
+    ],
+    "edges": [
+      {
+        "source": "note-llmstxt",
+        "target": "opp-ex-001",
+        "relation": "Guides",
+        "strength": 3
+      },
+      {
+        "source": "cap-frontend",
+        "target": "opp-ex-001",
+        "relation": "Enables",
+        "strength": 3
+      },
+      {
+        "source": "cap-llm",
+        "target": "opp-ex-001",
+        "relation": "Helps draft",
+        "strength": 2
+      },
+      {
+        "source": "cap-blog",
+        "target": "opp-ex-001",
+        "relation": "Hosts sample",
+        "strength": 2
+      },
+      {
+        "source": "opp-ex-001",
+        "target": "ch-direct",
+        "relation": "Test with owners",
+        "strength": 2
+      },
+      {
+        "source": "opp-ex-001",
+        "target": "ch-blog",
+        "relation": "Demonstrate",
+        "strength": 2
+      },
+      {
+        "source": "note-google-ai",
+        "target": "opp-ex-002",
+        "relation": "Informs",
+        "strength": 3
+      },
+      {
+        "source": "note-google-ai",
+        "target": "note-llmstxt",
+        "relation": "Related guidance",
+        "strength": 2
+      },
+      {
+        "source": "cap-blog",
+        "target": "opp-ex-002",
+        "relation": "Test on blog",
+        "strength": 2
+      },
+      {
+        "source": "opp-ex-002",
+        "target": "opp-ex-001",
+        "relation": "Complementary",
+        "strength": 2
+      },
+      {
+        "source": "opp-ex-002",
+        "target": "ch-direct",
+        "relation": "Interview",
+        "strength": 2
+      },
+      {
+        "source": "ch-github",
+        "target": "opp-ex-003",
+        "relation": "Discover",
+        "strength": 3
+      },
+      {
+        "source": "cap-llm",
+        "target": "opp-ex-003",
+        "relation": "Helps explain",
+        "strength": 2
+      },
+      {
+        "source": "opp-ex-003",
+        "target": "ch-blog",
+        "relation": "Publish",
+        "strength": 3
+      },
+      {
+        "source": "note-license",
+        "target": "opp-ex-003",
+        "relation": "Check terms",
+        "strength": 3
+      },
+      {
+        "source": "cap-frontend",
+        "target": "cap-blog",
+        "relation": "Maintains",
+        "strength": 1
+      },
+      {
+        "source": "con-time",
+        "target": "opp-ex-001",
+        "relation": "Limits scope",
+        "strength": 2
+      },
+      {
+        "source": "con-time",
+        "target": "opp-ex-003",
+        "relation": "Limits scope",
+        "strength": 2
+      },
+      {
+        "source": "con-budget",
+        "target": "opp-ex-002",
+        "relation": "Limits spend",
+        "strength": 1
+      },
+      {
+        "source": "opp-ex-003",
+        "target": "opp-ex-001",
+        "relation": "Related service",
+        "strength": 1
+      }
+    ],
+    "example": true
+  },
+  "state": {
+    "example": true,
+    "note": "Fictional demonstration",
+    "last_success_at": "2026-12-27T10:05:00+08:00",
+    "window_start_cst": "2026-12-26 10:00",
+    "window_end_cst": "2026-12-27 10:00",
+    "seen_ids": [
+      "example-source-001",
+      "example-source-002",
+      "example-source-003"
+    ],
+    "runs": [
+      {
+        "report_date": "2026-12-27",
+        "finished_at": "2026-12-27T10:05:00+08:00",
+        "mode": "demo",
+        "search_results": 120,
+        "verified_posts_in_window": 12,
+        "verified_posts_checked": 12,
+        "cards": 3,
+        "priority": 1,
+        "discussion": 2,
+        "notes": "Illustrative counts only."
+      }
+    ],
+    "feedback_log": []
+  }
+}

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""info-gap-radar CLI: init / validate / render / demo.
+"""info-gap-radar CLI: init / validate / render / demo / brief / feedback / review.
 
 Zero third-party dependencies: Python 3.8+ standard library only.
 
-  python3 radar_cli.py init     [--dir ./workspace] [--force]
+  python3 radar_cli.py init     [--dir ./workspace] [--blank] [--force]
   python3 radar_cli.py validate [--dir ./workspace] [--strict]
   python3 radar_cli.py render   [--dir ./workspace] [--out radar.html] [--skip-validate] [--strict]
   python3 radar_cli.py demo     [--out radar-demo.html]
@@ -19,8 +19,11 @@ import shutil
 import stat
 import sys
 import tempfile
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
+from html import escape
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 KIT = Path(__file__).resolve().parent
 EXAMPLES = KIT / "examples"
@@ -84,7 +87,10 @@ def load_json(path: Path, rep: Report):
         rep.err(path.name, f"无法读取：{exc}")
         return None
     try:
-        return json.loads(text)
+        value = json.loads(text)
+        if value is None:
+            rep.err(path.name, "文件内容不能为 null")
+        return value
     except json.JSONDecodeError as exc:
         rep.err(path.name, f"JSON 语法错误：第 {exc.lineno} 行第 {exc.colno} 列，{exc.msg}")
         return None
@@ -194,6 +200,7 @@ def validate_cards(cards_raw, dims: dict, policy, rep: Report) -> set:
         rep.err("cards.json", "顶层必须是卡片数组，或包含 cards 数组的对象")
         return ids
     daily_limit = policy.get("daily_limit") if isinstance(policy, dict) else None
+    sources = {}
     for i, c in enumerate(cards):
         label = f"cards.json[{i}]"
         if not isinstance(c, dict):
@@ -226,6 +233,15 @@ def validate_cards(cards_raw, dims: dict, policy, rep: Report) -> set:
             problem = check_url(c["source_url"])
             if problem:
                 rep.err(label, f"source_url 格式错误（{c['source_url']}）：{problem}")
+            else:
+                url = urlparse(c["source_url"])
+                params = tuple(sorted((k, v) for k, v in parse_qsl(url.query, keep_blank_values=True)
+                                      if not k.lower().startswith("utm_")))
+                key = (url.scheme, url.netloc.lower(), url.path or "/", url.params, params)
+                if key in sources:
+                    rep.warn(label, f"疑似重复来源，已用于 {sources[key]}。请核对是否有新的事实")
+                else:
+                    sources[key] = cid
         ss = c.get("supporting_sources")
         if ss is not None:
             if not isinstance(ss, list):
@@ -459,6 +475,8 @@ def validate_dir(d: Path, strict: bool = False) -> tuple[Report, dict]:
     cards = load_json(d / "cards.json", rep)
     graph = load_json(d / "graph.json", rep)
     state = load_json(d / "state.json", rep)
+    if any(isinstance(x, dict) and x.get("example") is True for x in (policy, graph, state)):
+        rep.warn("工作区", "含示例数据，正式扫描请在新目录运行 init --blank")
     dims = validate_policy(policy, rep)
     ids = validate_cards(cards, dims, policy, rep)
     nn, ne = validate_graph(graph, ids, rep)
@@ -471,6 +489,7 @@ def validate_dir(d: Path, strict: bool = False) -> tuple[Report, dict]:
         "discussion": sum(1 for c in card_list if isinstance(c, dict) and c.get("tier") == "讨论候选"),
         "nodes": nn,
         "edges": ne,
+        "cards_raw": cards,
         "cards_data": card_list,
         "policy": policy,
         "graph": graph,
@@ -500,20 +519,171 @@ def cmd_init(args) -> int:
         print(f"examples/ 缺少文件：{', '.join(missing)}", file=sys.stderr)
         return 1
     d.mkdir(parents=True, exist_ok=True)
+    if args.blank:
+        policy = json.loads((EXAMPLES / FILES["policy.json"]).read_text(encoding="utf-8"))
+        policy.pop("example", None)
+        policy.pop("updated", None)
+        policy["profile"] = {}
+        blank = {"policy.json": policy, "cards.json": [], "graph.json": {"nodes": [], "edges": []},
+                 "state.json": {"window_start_cst": "", "window_end_cst": "", "seen_ids": [],
+                                "runs": [], "feedback_log": []}}
     written, skipped = [], []
     for dst, src in FILES.items():
         target = d / dst
         if target.exists() and not args.force:
             skipped.append(dst)
             continue
-        shutil.copyfile(EXAMPLES / src, target)
+        if args.blank:
+            target.write_text(json.dumps(blank[dst], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        else:
+            shutil.copyfile(EXAMPLES / src, target)
         written.append(dst)
     print(f"工作区：{d}")
     if written:
-        print("  已写入：" + "、".join(written) + "（来自 examples/ 的示例模板，请按首次引导改成你自己的配置）")
+        print("  已写入：" + "、".join(written) + ("（空白工作区，请先填写个人画像）" if args.blank else "（示例数据，仅供试用）"))
     if skipped:
-        print("  已存在，未覆盖：" + "、".join(skipped) + "（如需重置为示例模板，加 --force）")
+        print("  已存在，未覆盖：" + "、".join(skipped) + "（如需重置，加 --force）")
     print(f"下一步：python3 radar_cli.py validate --dir {args.dir}")
+    return 0
+
+
+def today_cst():
+    return datetime.now(timezone(timedelta(hours=8))).date()
+
+
+def cmd_report(args) -> int:
+    d = Path(args.dir).expanduser().resolve()
+    rep, s = validate_dir(d)
+    if rep.errors:
+        print_report(rep, d)
+        return 1
+    for warning in rep.warnings:
+        print(f"  [警告] {warning}", file=sys.stderr)
+    state, cards = s["state"], s["cards_data"]
+    if any(x.get("example") for x in (state, s["policy"], s["graph"])):
+        print("**示例数据，仅供试用**")
+    if args.command == "brief":
+        runs = state.get("runs") or []
+        latest = runs[-1]["report_date"] if runs else max((c["report_date"] for c in cards), default="")
+        if args.date is not None:
+            try:
+                if date.fromisoformat(args.date).isoformat() != args.date:
+                    raise ValueError
+            except ValueError:
+                print("请填写有效日期 YYYY-MM-DD", file=sys.stderr)
+                return 1
+        day = args.date or latest
+        selected = [c for c in cards if c["report_date"] == day]
+        print(f"## 信息差雷达 · {day or '尚未扫描'}")
+        if not selected:
+            print("本期无新增")
+        for c in sorted(selected, key=lambda item: -item["score"]):
+            print(f'\n### {c["id"]} · {c["title"]}（{c["score"]} 分 · {c["tier"]}）')
+            print(f'- {c["verification_status"]} · {c["source_url"]}')
+            print(f'- 信息差：{c["info_gap"]}')
+            print(f'- 第一步：{c["first_step"]}')
+            print(f'- 风险：{c["risks_and_cost"]}')
+        return 0
+
+    end = today_cst()
+    if not 1 <= args.days <= end.toordinal():
+        print("请指定有效的复盘天数", file=sys.stderr)
+        return 1
+    start = end - timedelta(days=args.days - 1)
+    recent = []
+    for entry in state.get("feedback_log") or []:
+        try:
+            day = date.fromisoformat(str(entry.get("date", ""))[:10])
+        except ValueError:
+            print("已忽略缺少有效日期的反馈", file=sys.stderr)
+            continue
+        if start <= day <= end:
+            recent.append(entry)
+    print(f"## 反馈复盘 · {start} 至 {end}（北京时间）")
+    if not recent:
+        print("暂无反馈")
+        return 0
+    counts = Counter(f["action"] for f in recent)
+    print(f'共 {len(recent)} 次反馈，涉及 {len(set(f["card_id"] for f in recent))} 张卡片')
+    for action in FEEDBACK_ACTIONS:
+        n = counts[action]
+        print(f"- {action} {n} 次（{n / len(recent):.1%}）")
+    reasons = Counter(str(f.get("reason") or "未填写") for f in recent if f["action"] == "跳过")
+    for reason, n in reasons.most_common(5):
+        print(f"- 跳过原因：{reason}（{n} 次）")
+    return 0
+
+
+def replace_json(path: Path, content: bytes) -> None:
+    f = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    tmp = Path(f.name)
+    try:
+        with f:
+            f.write(content)
+        if os.name == "posix":
+            os.chmod(tmp, stat.S_IMODE(path.stat().st_mode))
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def cmd_feedback(args) -> int:
+    d = Path(args.dir).expanduser().resolve()
+    rep, s = validate_dir(d)
+    if rep.errors:
+        print_report(rep, d)
+        return 1
+    cards = {c["id"]: c for c in s["cards_data"]}
+    if args.text is not None:
+        if args.action or args.reason:
+            print("批量反馈只接受 --text，单卡备注请用 --card 和 --action", file=sys.stderr)
+            return 1
+        pairs = [item.strip().split(None, 1) for item in re.split(r"[；;\n]", args.text) if item.strip()]
+    else:
+        pairs = [(args.action, args.card)]
+    updates = {}
+    aliases = dict(zip(("explore", "adopt", "save", "skip"), FEEDBACK_ACTIONS))
+    for pair in pairs:
+        if len(pair) == 2 and pair[0]:
+            pair = (aliases.get(pair[0].lower(), pair[0]), pair[1])
+        if len(pair) != 2 or pair[0] not in FEEDBACK_ACTIONS or pair[1] not in cards or pair[1] in updates:
+            print(f"反馈无效，请检查动作、卡片编号或重复项：{pair}", file=sys.stderr)
+            return 1
+        updates[pair[1]] = pair[0]
+    if not updates:
+        print("未收到反馈", file=sys.stderr)
+        return 1
+    state = s["state"]
+    if state.get("feedback_log") is None:
+        state["feedback_log"] = []
+    log = state["feedback_log"]
+    last = {f["card_id"]: f for f in log}
+    changed = 0
+    reason = args.reason.strip()
+    for cid, action in updates.items():
+        previous = last.get(cid, {})
+        if cards[cid].get("status") == action and previous.get("action") == action:
+            if not reason or previous.get("reason") == reason:
+                continue
+        cards[cid]["status"] = action
+        log.append(dict(date=today_cst().isoformat(), card_id=cid, action=action, reason=reason))
+        changed += 1
+    if changed:
+        try:
+            cp, sp = (d / "cards.json").resolve(), (d / "state.json").resolve()
+            original = cp.read_bytes()
+            cards_bytes = (json.dumps(s["cards_raw"], ensure_ascii=False, indent=2) + "\n").encode()
+            state_bytes = (json.dumps(state, ensure_ascii=False, indent=2) + "\n").encode()
+            replace_json(cp, cards_bytes)
+            try:
+                replace_json(sp, state_bytes)
+            except OSError:
+                replace_json(cp, original)
+                raise
+        except OSError as exc:
+            print(f"保存反馈失败：{exc}", file=sys.stderr)
+            return 1
+    print(f"已更新 {changed} 张卡片，运行 render 刷新看板")
     return 0
 
 
@@ -541,6 +711,35 @@ def human_size(n: int) -> str:
     return f"{n} 字节（{n / 1024:.1f} KB）"
 
 
+def readonly_preview(cards: list) -> str:
+    parts = [
+        '<main style="max-width:760px;margin:auto;padding:20px;line-height:1.65;overflow-wrap:anywhere">',
+        '<h1>信息差雷达 · 只读预览</h1>',
+        '<p>如需筛选、标记或查看图谱，请用浏览器打开原始 HTML 文件。</p>',
+    ]
+    if not cards:
+        parts.append("<p>暂无机会卡。</p>")
+    for card in cards:
+        if not isinstance(card, dict):
+            continue
+
+        def field(key):
+            return escape(str(card.get(key) or ""))
+
+        parts.append(
+            '<article style="border-top:1px solid #8291a6;padding:12px 0">'
+            f'<h2>{field("id")} · {field("title")}</h2>'
+            f'<p><strong>{field("score")} 分 · {field("tier")}</strong> · {field("verification_status")} · {field("report_date")}</p>'
+            f'<p><strong>信息差</strong>　{field("info_gap")}</p>'
+            f'<p><strong>最小验证一步</strong>　{field("first_step")}</p>'
+            f'<p><strong>风险与成本</strong>　{field("risks_and_cost")}</p>'
+        )
+        if not check_url(card.get("source_url")):
+            parts.append(f'<a href="{field("source_url")}">查看原始来源 ↗</a>')
+        parts.append("</article>")
+    return "".join(parts) + "</main>"
+
+
 def render_failure(out: Path, reason: str) -> int:
     print(f"渲染已取消：{reason}", file=sys.stderr)
     if out.is_file():
@@ -561,6 +760,18 @@ def render_summary(s: dict, out: Path, template: str) -> int:
     policy = s["policy"] if isinstance(s["policy"], dict) else {}
     state = s["state"] if isinstance(s["state"], dict) else {}
     data = {"cards": s["cards_data"], "policy": policy, "state": state, "graph": graph}
+    if "demoEn" in s:
+        data["demoEn"] = s["demoEn"]
+        preview = (
+            '<meta property="og:title" content="Info Gap Radar · 信息差雷达">'
+            '<meta property="og:description" content="Explore three sample opportunities, check the evidence and copy a prompt for your own AI assistant.">'
+            '<meta property="og:image" content="https://raw.githubusercontent.com/Mingo-318/info-gap-radar/main/docs/demo-en.png">'
+            '<meta name="twitter:card" content="summary_large_image">'
+        )
+        template = template.replace("</head>", preview + "</head>", 1)
+    # React replaces this content on mount. Script-blocking previews keep it.
+    template = template.replace('<div id="root"></div>',
+                                '<div id="root">' + readonly_preview(data["cards"]) + '</div>', 1)
     target_path = out
     if out.is_symlink():
         try:
@@ -576,7 +787,7 @@ def render_summary(s: dict, out: Path, template: str) -> int:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target_path.parent,
                                          suffix=".tmp", delete=False) as f:
             tmp = Path(f.name)
-            f.write(template.replace(MARKER, safe_json(data)))
+            f.write(template.replace(MARKER, safe_json(data), 1))
         if os.name == "posix":
             if target_path.exists():
                 mode = stat.S_IMODE(target_path.stat().st_mode)
@@ -652,11 +863,19 @@ def cmd_demo(args) -> int:
     if not out.is_absolute():
         out = Path.cwd() / out
     rep = Report()
+    demo_en = load_json(EXAMPLES / "demo.en.json", rep)
+    if not isinstance(demo_en, dict) or not {"cards", "state", "graph", "policy"} <= demo_en.keys():
+        rep.err("demo.en.json", "英文示例缺少必要数据")
     policy = load_json(EXAMPLES / "policy.example.json", rep)
     cards = load_json(EXAMPLES / "cards.example.json", rep)
     graph = load_json(EXAMPLES / "graph.example.json", rep)
     state = load_json(EXAMPLES / "state.example.json", rep)
     if not rep.errors:
+        en_dims = validate_policy(demo_en["policy"], rep)
+        en_ids = validate_cards(demo_en["cards"], en_dims, demo_en["policy"], rep)
+        validate_graph(demo_en["graph"], en_ids, rep)
+        validate_state(demo_en["state"], en_ids, rep)
+        rep.warnings = ["English demo: " + w for w in rep.warnings]
         dims = validate_policy(policy, rep)
         ids = validate_cards(cards, dims, policy, rep)
         validate_graph(graph, ids, rep)
@@ -674,7 +893,7 @@ def cmd_demo(args) -> int:
         "cards": len(card_list),
         "priority": sum(1 for c in card_list if isinstance(c, dict) and c.get("tier") == "优先提案"),
         "discussion": sum(1 for c in card_list if isinstance(c, dict) and c.get("tier") == "讨论候选"),
-        "policy": policy, "state": state, "graph": graph,
+        "policy": policy, "state": state, "graph": graph, "demoEn": demo_en,
     }
     template = TEMPLATE.read_text(encoding="utf-8") if TEMPLATE.exists() else ""
     rc = render_summary(s, out, template)
@@ -690,7 +909,22 @@ def build_parser() -> argparse.ArgumentParser:
     a = sub.add_parser("init", help="从 examples/ 初始化工作区")
     a.add_argument("--dir", default="./workspace", help="工作区目录（默认 ./workspace）")
     a.add_argument("--force", action="store_true", help="覆盖已有文件")
+    a.add_argument("--blank", action="store_true", help="不带示例卡、画像和扫描历史")
     a.set_defaults(func=cmd_init)
+
+    brief = sub.add_parser("brief", help="输出最近一期或指定日期的 Markdown 简报")
+    brief.add_argument("--date", help="报告日期 YYYY-MM-DD")
+    review = sub.add_parser("review", help="复盘近期决策与跳过原因")
+    review.add_argument("--days", type=int, default=7, help="最近几天（含今天）")
+    feedback = sub.add_parser("feedback", help="记录单卡反馈或粘贴看板复制的反馈")
+    target = feedback.add_mutually_exclusive_group(required=True)
+    target.add_argument("--card", help="卡片编号")
+    target.add_argument("--text", help="例如：采用 IG-001；跳过 IG-002")
+    feedback.add_argument("--action", help="深入 / 采用 / 保留 / 跳过")
+    feedback.add_argument("--reason", default="", help="单卡反馈原因")
+    for command in (brief, review, feedback):
+        command.add_argument("--dir", default="./workspace", help="工作区目录")
+        command.set_defaults(func=cmd_feedback if command is feedback else cmd_report)
 
     b = sub.add_parser("validate", help="校验工作区中的 4 个 JSON 文件")
     b.add_argument("--dir", default="./workspace", help="工作区目录（默认 ./workspace）")

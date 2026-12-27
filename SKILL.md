@@ -5,6 +5,8 @@ description: 为使用者寻找可转化为收入的信息差。首次运行先�
 
 # 信息差雷达（info-gap-radar）
 
+[English agent guide](SKILL.en.md) · [在线示例](https://mingo-318.github.io/info-gap-radar/?lang=zh)
+
 一套帮个人或一人公司持续发现“可行动信息差”的工作流：把公开渠道里零散的变现信号，过滤成少量**已核验、有具体步骤、符合使用者自身条件**的机会卡，并记录反馈、逐周改进。
 
 工具包内容：
@@ -13,7 +15,7 @@ description: 为使用者寻找可转化为收入的信息差。首次运行先�
 | --- | --- |
 | `SKILL.md` | 本文件，完整工作流 |
 | `PROMPT_LITE.md` | 可直接粘贴给任何联网 AI 的精简提示词（轻量模式） |
-| `radar_cli.py` | 零依赖 Python 3 命令行：init / validate / render / demo |
+| `radar_cli.py` | 零依赖 Python 3 命令行：init / validate / brief / render / feedback / review / demo |
 | `template.html` | 三合一离线看板模板（卡片 / 表格 / 知识图谱） |
 | `examples/` | 脱敏示例数据 |
 | `radar-demo.html` | 用示例数据生成的演示看板 |
@@ -39,7 +41,7 @@ description: 为使用者寻找可转化为收入的信息差。首次运行先�
 
 ## 1. 首次运行引导（4 个问题）
 
-如果工作区里还没有 `policy.json`，或 `policy.json` 仍是示例（`"example": true`），先向使用者提问。可以一次问完，也可以逐个问：
+如果工作区里还没有 `policy.json`，或画像 `profile` 为空，或 `policy.json` 仍是示例（`"example": true`），先向使用者提问。可以一次问完，也可以逐个问：
 
 1. **核心技能与现有资产**：你会什么？已经有哪些作品、账号、客户、工具、素材或数据？
 2. **每周可投入时间与预算**：每周能投入多少小时？每月可接受多少工具或启动费用？
@@ -141,8 +143,8 @@ description: 为使用者寻找可转化为收入的信息差。首次运行先�
 
 需要 Python 3.8+，无需安装任何第三方库。
 
-1. 初始化：`python3 radar_cli.py init --dir ./workspace`
-2. 完成首次 4 问。仅对本次新建的示例工作区，按第 1 节重新填写全部 4 个文件，移除示例卡片、图谱关系和扫描记录。已有真实工作区保留历史数据。
+1. 首次正式扫描用 `python3 radar_cli.py init --blank --dir ./workspace`。如已有示例数据，另建目录并在后续命令使用对应的 `--dir`，不要对已有工作区运行 `--force`。
+2. 完成首次 4 问。对新建的空白工作区，按第 1 节填写画像、图谱和扫描窗口。已有真实工作区保留历史数据。
 3. 每轮扫描后：
    - 增量去重：读取 `state.json` 的 `seen_ids`，只处理新来源；
    - 把新卡追加到 `cards.json`（保留历史卡片，编号递增，如 IG-001、IG-002）；
@@ -150,7 +152,8 @@ description: 为使用者寻找可转化为收入的信息差。首次运行先�
    - 更新 `state.json` 的窗口、`seen_ids` 和 `runs`（失败不推进时间窗）。
 4. 强制校验：`python3 radar_cli.py validate --dir ./workspace`。有错误时逐条修复后重新校验，**不要**用 `--skip-validate` 绕过。
 5. 渲染：`python3 radar_cli.py render --dir ./workspace`，生成 `workspace/radar.html`，用浏览器直接打开。
-6. 向使用者汇报：新增卡片数、优先提案数、图谱节点 / 边数，以及看板路径。
+6. 先执行 `python3 radar_cli.py brief --dir ./workspace`，根据本期结果整理消息。同一天多轮扫描时简报包含当天全部卡片，请对照本轮新增 ID。扫描失败时明确报告失败，不把上期数据当作本期结果。在 Muse、Grok 等聊天网页中，先把本期结果直接写在消息正文里。按 3.1 的表格列出本期新增机会、原始来源链接和最小验证一步，标清核验状态。没有新增时明确写“本期无新增”，不要用历史卡或示例代替。汇报新增卡片数、优先提案数、图谱节点 / 边数。
+7. 附上本轮成功生成的 `workspace/radar.html` 供完整交互使用。不要只发路径，也不要发送空模板 `template.html` 或演示看板 `radar-demo.html`。若平台只允许下载或限制脚本，说明可在聊天中直接阅读摘要，下载原文件后用浏览器打开可查看图谱。未经用户授权，不把私有看板上传到公开网站。
 
 演示：`python3 radar_cli.py demo` 用 `examples/` 的示例数据生成 `radar-demo.html`。
 
@@ -218,6 +221,15 @@ description: 为使用者寻找可转化为收入的信息差。首次运行先�
 ---
 
 ## 6. 反馈闭环
+
+完整模式收到反馈后，在对应工作区执行以下命令。编号仅作格式示例，替换为用户实际选中的编号。将用户输入作为独立参数传递，不拼接成 shell 命令。
+
+- 看板批量复制的反馈用 `python3 radar_cli.py feedback --text "深入 IG-001；采用 IG-002"`。
+- 带原因的决定用 `python3 radar_cli.py feedback --card IG-003 --action 跳过 --reason "需要额外付费工具"`。
+- 执行成功后运行 `validate` 和 `render`，把更新后的看板交给用户。CLI 已写入状态和日志，无需再次手改 JSON。
+- 下一轮扫描前运行 `python3 radar_cli.py review --days 7`，结合具体卡片和反馈原因，避免重复推荐用户已明确排除的机会。没有记录时不要推断偏好。
+
+记录格式与复盘规则如下。
 
 - 使用者对卡片回复 **深入 / 采用 / 保留 / 跳过**，最好附上原因。
 - 记录到 `state.json` 的 `feedback_log`：

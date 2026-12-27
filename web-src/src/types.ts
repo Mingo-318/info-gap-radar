@@ -30,6 +30,7 @@ export interface Card {
 export interface Dimension { name: string; max: number }
 
 export interface Policy {
+  example?: boolean;
   version?: string;
   goal?: string;
   red_lines?: string[];
@@ -52,12 +53,14 @@ export interface Run {
 }
 
 export interface RadarState {
+  example?: boolean;
   window_start_cst?: string;
   window_end_cst?: string;
   runs?: Run[];
 }
 
 export interface RadarData {
+  demoEn?: RadarData;
   cards: Card[];
   policy: Policy;
   state: RadarState;

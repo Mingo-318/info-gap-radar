@@ -1,3 +1,4 @@
+import { tr, labelFor } from "./i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 
 export type NodeType = "capability" | "note" | "opportunity" | "channel" | "constraint";
@@ -32,11 +33,11 @@ export interface GraphData {
 
 export const TYPE_ORDER: NodeType[] = ["capability", "note", "opportunity", "channel", "constraint"];
 export const TYPE_META: Record<NodeType, { label: string; dark: string; light: string }> = {
-  capability: { label: "能力与资产", dark: "#3b82f6", light: "#2563eb" },
-  note: { label: "技术笔记", dark: "#a855f7", light: "#7e22ce" },
-  opportunity: { label: "信息差机会", dark: "#2dd4bf", light: "#0d9488" },
-  channel: { label: "渠道与交付", dark: "#f59e0b", light: "#b45309" },
-  constraint: { label: "约束与风险", dark: "#ef4444", light: "#dc2626" },
+  capability: { label: tr("能力与资产", "Skills & assets"), dark: "#3b82f6", light: "#2563eb" },
+  note: { label: tr("技术笔记", "Notes"), dark: "#a855f7", light: "#7e22ce" },
+  opportunity: { label: tr("信息差机会", "Opportunities"), dark: "#2dd4bf", light: "#0d9488" },
+  channel: { label: tr("渠道与交付", "Channels"), dark: "#f59e0b", light: "#b45309" },
+  constraint: { label: tr("约束与风险", "Constraints"), dark: "#ef4444", light: "#dc2626" },
 };
 
 interface Sim {
@@ -881,13 +882,13 @@ export function GraphView({
   }, [nodes]);
 
   if (!nodes.length) {
-    return <div className="empty">还没有图谱数据。请先生成 graph.json，再运行 render_html.py。</div>;
+    return <div className="empty">{tr("还没有图谱数据。请先生成 graph.json，再运行 python radar_cli.py render。", "No graph yet. Create graph.json and run python radar_cli.py render.")}</div>;
   }
 
   return (
     <div className="graph-shell" data-graph>
       <div className="graph-toolbar" data-graph-toolbar>
-        <div className="graph-chips" role="group" aria-label="节点类型筛选">
+        <div className="graph-chips" role="group" aria-label={tr("节点类型筛选", "Filter node types")}>
           {TYPE_ORDER.map((t) => (
             <button
               key={t}
@@ -911,16 +912,16 @@ export function GraphView({
           <input
             className="graph-filter"
             type="search"
-            placeholder="过滤节点，如 商汤、GEO"
+            placeholder={tr("过滤节点，如 商汤、GEO", "Search nodes")}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            aria-label="过滤图谱节点"
+            aria-label={tr("过滤图谱节点", "Filter graph nodes")}
             data-graph-filter
           />
           <div className="graph-zoom">
-            <button type="button" className="btn xs" onClick={() => zoomCenter(1.25)} aria-label="放大" data-zoom-in>＋</button>
-            <button type="button" className="btn xs" onClick={() => zoomCenter(1 / 1.25)} aria-label="缩小" data-zoom-out>－</button>
-            <button type="button" className="btn xs" onClick={reset} data-zoom-reset>居中重置</button>
+            <button type="button" className="btn xs" onClick={() => zoomCenter(1.25)} aria-label={tr("放大", "Zoom in")} data-zoom-in>＋</button>
+            <button type="button" className="btn xs" onClick={() => zoomCenter(1 / 1.25)} aria-label={tr("缩小", "Zoom out")} data-zoom-out>－</button>
+            <button type="button" className="btn xs" onClick={reset} data-zoom-reset>{tr("居中重置", "Reset")}</button>
           </div>
         </div>
       </div>
@@ -937,13 +938,13 @@ export function GraphView({
             onPointerLeave={() => setHover(null)}
             onWheel={onWheel}
           />
-          <div className="graph-hint">拖动节点调整 · 拖空白平移 · 滚轮/双指缩放 · 点节点看关联</div>
+          <div className="graph-hint">{tr("拖动节点调整 · 拖空白平移 · 滚轮/双指缩放 · 点节点看关联", "Drag nodes or pan the canvas · Pinch or scroll to zoom · Select a node for connections")}</div>
           <div className="graph-legend" aria-hidden="true">
             {TYPE_ORDER.map((t) => (
               <span key={t}><i style={{ background: colorOf(t), boxShadow: "0 0 8px " + colorOf(t) }} />{TYPE_META[t].label}</span>
             ))}
           </div>
-          {!selNode && <div className="graph-stats">{visibleIds.size} 个节点 · {edges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target)).length} 条关系</div>}
+          {!selNode && <div className="graph-stats">{visibleIds.size} {tr("个节点", "nodes")} · {edges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target)).length} {tr("条关系", "links")}</div>}
         </div>
 
         {selNode && (
@@ -953,10 +954,10 @@ export function GraphView({
                 <i style={{ background: colorOf(selNode.type) }} />
                 {TYPE_META[selNode.type].label}
               </span>
-              {selNode.cardId && <span className="gd-cardid">{selNode.cardId}{selNode.score != null ? " · " + selNode.score + " 分" : ""}{selNode.tier ? " · " + selNode.tier : ""}</span>}
-              {selNode.date && <span className="gd-date">{selNode.date} 记录</span>}
-              {selNode.private && <span className="gd-private">私密</span>}
-              <button type="button" className="gd-close" onClick={() => setSelected(null)} aria-label="关闭详情">✕</button>
+              {selNode.cardId && <span className="gd-cardid">{selNode.cardId}{selNode.score != null ? " · " + selNode.score + tr(" 分", " pts") : ""}{selNode.tier ? " · " + labelFor(selNode.tier) : ""}</span>}
+              {selNode.date && <span className="gd-date">{selNode.date} {tr("记录", "recorded")}</span>}
+              {selNode.private && <span className="gd-private">{tr("私密", "Private")}</span>}
+              <button type="button" className="gd-close" onClick={() => setSelected(null)} aria-label={tr("关闭详情", "Close details")}>✕</button>
             </div>
             <h2 className="gd-title">{selNode.label}</h2>
             {selNode.summary && <p className="gd-summary">{selNode.summary}</p>}
@@ -970,16 +971,16 @@ export function GraphView({
             <div className="gd-actions">
               {selNode.cardId && (
                 <button type="button" className="btn primary" data-open-card={selNode.cardId} onClick={() => onOpenCard(selNode.cardId!)}>
-                  查看完整机会卡 →
+                  {tr("查看完整机会卡", "Open opportunity")} →
                 </button>
               )}
               {safeUrl(selNode.url) && (
                 <a className="btn link" href={safeUrl(selNode.url)} target="_blank" rel="noopener noreferrer">
-                  来源链接 ↗
+                  {tr("来源链接", "Source")} ↗
                 </a>
               )}
             </div>
-            <div className="gd-links-title">关联链路 · {selLinks.length}</div>
+            <div className="gd-links-title">{tr("关联链路", "Connections")} · {selLinks.length}</div>
             <ul className="gd-links">
               {selLinks.map(({ e, out, other }) => (
                 <li key={e.source + "->" + e.target + e.relation}>

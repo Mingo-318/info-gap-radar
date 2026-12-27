@@ -1,0 +1,62 @@
+# Info Gap Radar
+
+[中文](README.md) · [Try the live demo](https://mingo-318.github.io/info-gap-radar/?lang=en) · [Copy the chat prompt](PROMPT_LITE.en.md) · [Agent instructions](SKILL.en.md)
+
+**“I have five hours a week, a small budget and some web development experience. Which customer problem could I test this weekend?”**
+
+Give a web-enabled AI your skills, constraints and goals. Get a short list of opportunities with original sources, evidence gaps, risks and one small experiment for each. Unverified key facts cap a score at 69/100. A scan can return zero cards.
+
+![English demo with a scored opportunity and first test](docs/demo-en.png)
+
+## Try it without installing anything
+
+1. Open the [demo](https://mingo-318.github.io/info-gap-radar/?lang=en). The three cards are fictional examples. Expand one to inspect the scoring and evidence.
+2. Choose **Copy AI prompt** and paste it into a chat with web search. Answer the four questions. The assistant searches and verifies sources. The static demo does not access your accounts or run a live search.
+3. Reply with a decision such as “Explore IG-001” or “Skip IG-002 because I cannot afford the tools.” Continue in the same conversation to keep that context.
+
+## Keep a private dashboard
+
+Choose **Copy bot setup** in the demo for an agent with file access and Python, or send it this message.
+
+```text
+Clone https://github.com/Mingo-318/info-gap-radar (main) and read SKILL.en.md.
+Ask the four setup questions. Wait for my answers, then run python radar_cli.py init --blank in a fresh workspace.
+Verify each source. Send the English brief in chat and attach the rendered HTML.
+Save my feedback and use it in the next scan. Keep my workspace private.
+```
+
+The tool uses Python 3.8+ and the standard library. Run these commands from the repository root. Use python3 where needed.
+
+```sh
+python radar_cli.py demo --out demo.html
+python radar_cli.py init --blank
+```
+
+Open `demo.html?lang=en` in your browser or use the language button. Ask your agent to populate the four JSON files in `workspace/` before running a real scan.
+
+```sh
+python radar_cli.py validate
+python radar_cli.py brief
+python radar_cli.py render
+```
+
+Open `workspace/radar.html`. The dashboard uses your browser language by default. Switching languages changes the interface and demo content. Your own text stays in its original language. The CLI diagnostics and stored status codes use Chinese. The agent can explain the results in English.
+
+## Review what you actually chose
+
+Browser decisions stay local until you copy them to your agent or pass them to the CLI. Replace the IDs below with your own.
+
+```sh
+python radar_cli.py feedback --text "Explore IG-001; Save IG-002"
+python radar_cli.py feedback --card IG-003 --action Skip --reason "Needs paid tools"
+python radar_cli.py review --days 7
+python radar_cli.py render
+```
+
+The review counts decisions, including changes on the same card, over calendar days in UTC+8. Replaying the same decision without a new reason does not add a record. Use `brief --date YYYY-MM-DD` for an earlier report. Repeated primary URLs trigger warnings, not automatic deletion.
+
+## Privacy and development
+
+The CLI does not search the web or send your files anywhere. Your AI provider receives the context you share with it. Each HTML file contains the full workspace data, including history, profile and feedback. Do not publish it. Use one writer at a time. Feedback updates two files with rollback on ordinary write failures, without a crash-proof transaction.
+
+Run `python -B -m unittest discover -v` for tests. To change the UI, use Node 22.12+ and run `npm ci` then `npm run build` inside `web-src`. From the repository root, run `python radar_cli.py demo` to refresh the sample.

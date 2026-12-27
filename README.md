@@ -1,51 +1,71 @@
-# 信息差雷达工具包（info-gap-radar-kit）
+# 信息差雷达 · Info Gap Radar
 
-## 是什么
+**[在线体验](https://mingo-318.github.io/info-gap-radar/?lang=zh)** · [English](README.en.md) · [Live demo in English](https://mingo-318.github.io/info-gap-radar/?lang=en) · [复制提示词](PROMPT_LITE.md)
 
-信息差雷达帮你从公开渠道里找出**可行动的变现信息差**：逐条核验来源、按硬性规则打分，只留下少量有具体步骤、符合你自身条件的机会卡。
+**我每周只有 5 小时，会做网站，预算 300 元。最近有哪些真实需求，值得我先找一个客户验证？**
 
-- **轻量模式**：一段提示词，任何能联网的 AI 都能跑，输出 Markdown 机会卡和筛选表格。
-- **完整模式**：配合零依赖的 Python 命令行，生成**卡片 / 表格 / 知识图谱三合一**的单文件离线看板。知识图谱把机会和你的能力、笔记、渠道、约束连起来，方便看出哪些机会能复用你已有的东西。
+信息差雷达把这类问题交给联网 AI。每条入围机会都要列出原始链接、核验依据、风险和第一步。关键事实未核实，最多得 69 分。没有合适的机会，就报告零新增。
 
-所有示例数据都已脱敏，仅用于演示。
+## 直接在聊天里试
 
-## 给 Muse 或 Grok Bot 试跑
+1. 打开 **[完整提示词](PROMPT_LITE.md)**，点代码块右上角的复制按钮。
+2. 粘贴到能联网的 Grok、ChatGPT、Claude 或 Gemini，回答关于技能、时间预算、目标和红线的四个问题。
+3. 收到简报后，可以回复「深入 IG-001」或「跳过 IG-002，预算不够」。在同一对话里继续扫描。
 
-把下面这段发给能读取仓库、执行 Python 的 Bot。检索和核验来源由 Bot 完成，CLI 负责校验数据和生成看板。
+无需下载、安装或配置 API Key。若助手无法联网，请让它说明限制，别把推测当作已核验的机会。
 
-> 拉取 https://github.com/Mingo-318/info-gap-radar 的 main 分支，先读根目录 SKILL.md。在仓库根目录运行 `python -B -m unittest discover -v`，再用 `python radar_cli.py demo --out radar.html` 试跑。确认有 3 张示例卡、1 张优先提案、14 个节点和 20 条关系。报告警告和看板路径，不把示例当作真实机会。试跑通过后，先问我首次配置的 4 个问题，等我回答再做真实扫描。
+![信息差雷达示例看板，展示来源核验、评分、个人匹配和第一步](docs/demo.png)
 
-如果系统仅提供 `python3`，替换命令中的 `python`。只能联网聊天的 Bot 可直接使用 [PROMPT_LITE.md](PROMPT_LITE.md)。
+## 保存自己的看板
 
-## 3 步快速开始
+**先看示例**　[直接打开在线体验](https://mingo-318.github.io/info-gap-radar/?lang=zh)，或[下载单文件演示](https://github.com/Mingo-318/info-gap-radar/raw/refs/heads/main/radar-demo.html)，保存后用浏览器打开。三张卡都是虚构示例。顶部可以切换中英文，自己的卡片内容保持原文。展开详情可以检查评分和来源，也可以切换到表格或知识图谱。
 
-1. **先看效果**：用浏览器直接打开 `radar-demo.html`（或运行 `python3 radar_cli.py demo` 重新生成）。
-2. **初始化工作区**：
+**有能操作文件的 Bot**　把下面的指令发给能读 GitHub 和运行 Python 的 Muse、Grok Bot 等助手。完整流程见 [SKILL.md](SKILL.md)。
 
-   ```bash
-   python3 radar_cli.py init --dir ./workspace
-   ```
+```text
+请拉取 https://github.com/Mingo-318/info-gap-radar 的 main 分支，先读根目录的 SKILL.md。
+先问我四个配置问题，等我回答。在新目录用 python radar_cli.py init --blank 初始化。
+联网检索并逐条核验来源，不凑数。校验通过后，在聊天正文发本期简报，附上新生成的离线看板。
+用 feedback 保存我的决定，用 review 复盘。不要上传我的私有工作区。
+```
 
-3. **让 AI 助手按 `SKILL.md` 工作**：先回答 4 个引导问题生成你的 `policy.json`，然后每轮扫描后运行：
+联网助手负责检索、事实核验和打分。Python 工具在本地检查规则、记录反馈和生成 HTML。浏览器若限制脚本，可先读静态预览。图谱和筛选需要在允许脚本的浏览器里打开。
 
-   ```bash
-   python3 radar_cli.py validate --dir ./workspace
-   python3 radar_cli.py render --dir ./workspace
-   ```
+## 在命令行体验一次完整流程
 
-   打开 `workspace/radar.html` 查看结果。
+需要 Python 3.8+，只用标准库。以下命令在仓库根目录执行，系统仅提供 `python3` 时将 `python` 替换为 `python3`。
 
-只想用聊天 AI？把 `PROMPT_LITE.md` 整段复制过去即可。
+```bash
+python radar_cli.py init --dir workspace/trial
+python radar_cli.py brief --dir workspace/trial
+python radar_cli.py feedback --dir workspace/trial --text "深入 EX-001；保留 EX-002"
+python radar_cli.py feedback --dir workspace/trial --card EX-003 --action 跳过 --reason "需要额外预算"
+python radar_cli.py review --dir workspace/trial --days 7
+python radar_cli.py render --dir workspace/trial
+```
+
+打开 `workspace/trial/radar.html` 查看结果。示例中的两张部分未核实卡片会触发警告。重复导入相同决定不会增加记录。
+
+## 开始自己的雷达
+
+1. 运行 `python radar_cli.py init --blank`。默认目录是 `workspace/`，已有文件不覆盖。已有示例工作区时，换一个新目录，后续命令都传同一个 `--dir`。
+2. 让助手按 [SKILL.md](SKILL.md) 填写画像、扫描来源和更新数据。运行 `python radar_cli.py validate`，通过后用 `python radar_cli.py brief` 看最新一期，或用 `python radar_cli.py render` 生成 `workspace/radar.html`。
+3. 看板默认显示最近一期。选择“全部日期”找历史卡。在看板标记后，点“复制反馈给助手”，发给原助手，或把内容传给 `feedback --text`。本地标记只暂存在浏览器中。写回工作区后重新运行 `render`。
+4. 运行 `python radar_cli.py review` 看近七天的反馈次数、比例和常见跳过原因。同一张卡从“深入”变成“采用”算两次决定。按北京时间统计，包含今天。调整筛选规则前请先确认原因。
+
+升级前请先复制旧看板尚未同步的标记。新版按看板路径、卡片来源和原状态识别本地标记，避免不同工作区的同编号卡片互相影响。已写入 JSON 的历史记录可直接沿用。
 
 ## CLI 命令速查
 
-只需要 Python 3.8 或更高版本，不需要安装任何第三方库。
-
 | 命令 | 作用 |
 | --- | --- |
-| `python3 radar_cli.py init [--dir ./workspace] [--force]` | 从 `examples/` 初始化 `policy.json`、`cards.json`、`graph.json`、`state.json`；已有文件默认不覆盖，`--force` 才会重置 |
+| `python3 radar_cli.py init [--blank] [--dir ./workspace] [--force]` | 默认复制示例，加 `--blank` 可从空白画像和空历史起步，初始化 `policy.json`、`cards.json`、`graph.json`、`state.json`；已有文件默认不覆盖，`--force` 才会重置 |
 | `python3 radar_cli.py validate [--dir ./workspace] [--strict]` | 校验 4 个 JSON 文件，逐条列出错误；有错误时退出码为 1 |
 | `python3 radar_cli.py render [--dir ./workspace] [--out radar.html] [--skip-validate]` | 先校验，通过后生成单文件离线 HTML，并输出卡片数、优先提案数、图谱节点 / 边数和文件大小 |
+| `python radar_cli.py brief [--date YYYY-MM-DD]` | 按报告日期输出 Markdown 简报。默认按最后一次运行日期，没有运行记录时取最新卡片日期 |
+| `python radar_cli.py feedback --text "采用 IG-001；保留 IG-002"` | 批量记录决定。编号未知、重复或动作无效时整批拒绝 |
+| `python radar_cli.py feedback --card IG-001 --action 深入 --reason "已有客户需求"` | 写入单卡状态和反馈原因 |
+| `python radar_cli.py review [--days 7]` | 汇总近期反馈，不修改配置 |
 | `python3 radar_cli.py demo [--out radar-demo.html]` | 用示例数据校验并生成演示看板 |
 
 校验内容包括：
@@ -55,7 +75,7 @@
 - `score` 与 `tier` 对应（80–100 优先提案 / 60–79 讨论候选 / ≤59 不建卡）；
 - 可选字段 `key_claims_verified`、`needs_paid_tools`、`has_actionable_steps`、`red_line_hit` 只能填写 JSON 布尔值 `true` 或 `false`，不使用时省略字段；
 - 未知核验状态或 `key_claims_verified: false` 时最高 69 分。未核实或部分未核实也受此限制，只有这两种状态显式标记 `key_claims_verified: true` 时可例外放行并给出警告；
-- `source_url` 与补充来源链接格式；
+- 主来源和补充链接格式。跨卡主来源相同会提示编号，比较时忽略 UTM 跟踪参数和锚点，保留业务参数，不会自动删卡；
 - 图谱节点 ID 唯一、`type` 属于 capability / note / opportunity / channel / constraint、没有悬空边、opportunity 节点的 `cardId` 存在于 `cards.json`；
 - `state.json` 的窗口格式、`seen_ids`、`runs` 和 `feedback_log`。
 
@@ -76,13 +96,15 @@
 ## 目录结构
 
 ```
-info-gap-radar-kit/
+info-gap-radar/
 ├── SKILL.md            # 通用技能说明：首次 4 问、双档模式、评分护栏、反馈闭环
 ├── PROMPT_LITE.md      # 可直接复制给任何联网 AI 的精简提示词
 ├── README.md           # 本说明
 ├── radar_cli.py        # 零依赖命令行工具
 ├── template.html       # 三合一看板模板
 ├── radar-demo.html     # 示例数据生成的演示看板
+├── test_radar_cli.py   # CLI 回归测试
+├── web-src/            # 看板前端源码
 └── examples/
     ├── policy.example.json
     ├── cards.example.json
@@ -102,9 +124,14 @@ info-gap-radar-kit/
 - 卡片中的“与你的匹配”使用字段 `fit_for_user`。看板也能读取旧版数据中的同义字段。
 - 图谱节点类型：`capability`（能力与资产）、`note`（记住的方法与笔记）、`opportunity`（机会，通过 `cardId` 关联卡片）、`channel`（渠道与交付形态）、`constraint`（约束与风险）。
 
+## 修改和验证
+
+运行 `python -B -m unittest discover -v`。修改前端时使用 Node 22.12+，在 `web-src/` 依次运行 `npm ci`、`npm run build`，回到根目录运行 `python radar_cli.py demo` 同步示例。普通使用无需构建。
+
 ## 数据与隐私
 
-- 所有数据都保存在你本地的工作区文件中，看板是单个离线 HTML 文件，不上传任何内容。
+- CLI 不联网。交给在线助手的内容会进入对应平台。完整 HTML 内含画像、历史卡片与反馈记录，即使当前只显示一期，也请勿公开发布。
+- 同一工作区请一次只让一个助手写入。反馈按文件分别替换，第二次写入失败时尝试回滚，断电或强制终止不保证两个文件同时更新。
 - 示例数据是虚构的通用画像，来源链接均为公开页面，卡片内容标注了“示例”。
 - 分享你自己的看板或数据前，请先检查其中是否包含个人经历、账号、客户信息或其他不希望公开的内容。
 - 雷达只做信息整理与建议，不保证任何收入；机会是否采用、是否对外联系，由你自己决定。
