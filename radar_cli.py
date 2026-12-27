@@ -569,8 +569,17 @@ def render_summary(s: dict, out: Path, template: str) -> int:
                                          suffix=".tmp", delete=False) as f:
             tmp = Path(f.name)
             f.write(template.replace(MARKER, safe_json(data)))
-        mode = stat.S_IMODE(target_path.stat().st_mode) if target_path.exists() else 0o644
-        os.chmod(tmp, mode)
+        if os.name == "posix":
+            if target_path.exists():
+                mode = stat.S_IMODE(target_path.stat().st_mode)
+            else:
+                current_umask = os.umask(0o077)
+                try:
+                    os.umask(current_umask)
+                finally:
+                    os.umask(current_umask)
+                mode = 0o666 & ~current_umask
+            os.chmod(tmp, mode)
         size = tmp.stat().st_size
         os.replace(tmp, target_path)
         tmp = None

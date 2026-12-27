@@ -176,13 +176,24 @@ class VerificationTests(unittest.TestCase):
                         if case != "validation":
                             self.assertIn(case + " failed", self.stderr.getvalue())
 
+    @unittest.skipIf(os.name != "posix", "POSIX file modes only")
     def test_render_new_file_mode(self):
         path = self.directory / "radar.html"
-        self.assertFalse(path.exists())
-        self.cli("render", 0)
-        self.assertTrue(path.is_file())
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
+        original = os.umask(0o022)
+        try:
+            for mask, expected in ((0o077, 0o600), (0o022, 0o644)):
+                with self.subTest(umask=oct(mask)):
+                    if path.exists():
+                        path.unlink()
+                    os.umask(mask)
+                    self.assertFalse(path.exists())
+                    self.cli("render", 0)
+                    self.assertTrue(path.is_file())
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), expected)
+        finally:
+            os.umask(original)
 
+    @unittest.skipIf(os.name != "posix", "POSIX file modes only")
     def test_render_preserves_existing_mode(self):
         path = self.directory / "radar.html"
         for mode in (0o644, 0o640):
@@ -196,12 +207,17 @@ class VerificationTests(unittest.TestCase):
     def test_render_preserves_symlink(self):
         target = self.directory / "dashboard.html"
         target.write_text("old dashboard", encoding="utf-8")
-        os.chmod(target, 0o640)
+        if os.name == "posix":
+            os.chmod(target, 0o640)
         link = self.directory / "radar-link.html"
-        link.symlink_to(target)
+        try:
+            os.symlink(target, link)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlink unavailable: {exc}")
         self.cli("render", 0, "--out", str(link))
         self.assertTrue(link.is_symlink())
         self.assertEqual(link.resolve(), target.resolve())
         self.assertIn("EX-001", target.read_text(encoding="utf-8"))
         self.assertNotEqual(target.read_text(encoding="utf-8"), "old dashboard")
-        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
