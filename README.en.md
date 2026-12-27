@@ -61,6 +61,12 @@ The CLI does not search the web or send your files anywhere. Your AI provider re
 
 Run `python -B -m unittest discover -v` for tests. To change the UI, use Node 22.12+ and run `npm ci` then `npm run build` inside `web-src`. From the repository root, run `python radar_cli.py demo` to refresh the sample.
 
+## Inspiration and acknowledgments
+
+Thank you to [@JasperDai999](https://x.com/JasperDai999) for sharing [a prompt for teaching Muse to learn from X every day](https://x.com/JasperDai999/status/2136398224428859744) (in Chinese). The article inspired Info Gap Radar’s approach to daily searches, scoring ideas against personal goals, organizing candidates into cards and reviewing feedback regularly.
+
+We adapted that approach to help solo founders find business opportunities that fit their skills, time and budget. We redesigned the scoring criteria and built a workflow for multiple AI assistants, a data validator, an interactive offline dashboard and a knowledge graph.
+
 ## License
 
 [MIT License](LICENSE) · Copyright (c) 2026 Mingo-318
