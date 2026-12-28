@@ -2,7 +2,7 @@ import { english, tr, labelFor, switchLanguage } from "./i18n";
 import { createPortal } from "react-dom";
 import enPrompt from "../../PROMPT_LITE.en.md?raw";
 import zhPrompt from "../../PROMPT_LITE.md?raw";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   useReactTable,
   getCoreRowModel,
@@ -28,12 +28,10 @@ import {
 import { Toaster, toast } from "sonner";
 import NumberFlow from "@number-flow/react";
 import { STATUSES, type Card, type Dimension, type RadarData, type Status } from "./types";
-import { SearchHint, Icon } from "./fx";
+import { Backdrop, RadarScope, shock } from "./fx";
 import { GraphView, TYPE_META, type GraphData } from "./GraphView";
 
 const STATUS_KEY = "info-gap-radar-status-v2:" + location.pathname;
-// Match radar_cli.LEGACY_FIT_KEY without publishing a personal identifier.
-const LEGACY_FIT_KEY = "fit_for_" + String.fromCharCode(119, 117, 95, 109, 101, 110, 103);
 const THEME_KEY = "info-gap-radar-theme-v3";
 const VIEW_KEY = "info-gap-radar-view";
 const FX_KEY = "info-gap-radar-fx-v4";
@@ -129,6 +127,13 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
+let uidCounter = 0;
+function useIdSafe() {
+  const ref = useRef<string>("");
+  if (!ref.current) ref.current = "r" + ++uidCounter;
+  return ref.current;
+}
+
 function usePrefersReducedMotion() {
   const [reduced, setReduced] = useState(() => typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   useEffect(() => {
@@ -220,52 +225,73 @@ function Seg({
 
 /* ---------------- Score badge + Floating UI popover ---------------- */
 
-function LanguageSwitch({ motion }: { motion: boolean }) {
-  const current = english ? "en" : "zh";
-  const [lang, setLang] = useState(current);
+function ScoreRing({ score, tone, size }: { score: number; tone: string; size: "lg" | "sm" }) {
+  const reduced = usePrefersReducedMotion();
+  const [drawn, setDrawn] = useState(reduced);
   useEffect(() => {
-    if (lang === current) return;
-    const timer = window.setTimeout(switchLanguage, motion ? 220 : 0);
-    return () => window.clearTimeout(timer);
-  }, [current, lang, motion]);
-  return <Seg className="language" label={tr("语言", "Language")} value={lang} onChange={setLang}
-    options={[{ value: "zh", label: "中文" }, { value: "en", label: "EN" }]} />;
-}
-
-function ScoreRing({ score }: { score: number }) {
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    const id = requestAnimationFrame(() => setReady(true));
+    if (reduced) {
+      setDrawn(true);
+      return;
+    }
+    const id = requestAnimationFrame(() => requestAnimationFrame(() => setDrawn(true)));
     return () => cancelAnimationFrame(id);
-  }, []);
+  }, [reduced]);
+  const gid = "sg-" + useIdSafe();
+  const r = 25.5;
+  const c = 2 * Math.PI * r;
+  const pct = Math.max(0, Math.min(100, score)) / 100;
+  const offset = drawn ? c * (1 - pct) : c;
   return (
-    <span className="ring">
-      <svg viewBox="0 0 60 60" aria-hidden="true">
-        <circle cx="30" cy="30" r="27" />
-        <circle cx="30" cy="30" r="27" pathLength="100" strokeDasharray="100"
-          strokeDashoffset={100 - (ready ? Math.min(100, Math.max(0, score)) : 0)} />
+    <span className={"ring " + tone + (size === "sm" ? " sm" : "")}>
+      <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" className="gs0" />
+            <stop offset="55%" className="gs1" />
+            <stop offset="100%" className="gs2" />
+          </linearGradient>
+        </defs>
+        <g className="ring-orbit">
+          <circle className="ring-outer" cx="32" cy="32" r="30.5" />
+          <circle className="ring-outer-arc" cx="32" cy="32" r="30.5" />
+        </g>
+        <circle className="ring-track" cx="32" cy="32" r={r} />
+        <circle className="ring-ticks" cx="32" cy="32" r="20.5" />
+        <circle
+          className="ring-val"
+          stroke={"url(#" + gid + ")"}
+          cx="32"
+          cy="32"
+          r={r}
+          strokeDasharray={c}
+          strokeDashoffset={offset}
+          transform="rotate(-90 32 32)"
+        />
       </svg>
-      <NumberFlow value={ready ? score : 0} animated={document.documentElement.dataset.fx !== "off"} />
+      <span className="ring-num">
+        <NumberFlow value={score} animated={!reduced} />
+      </span>
     </span>
   );
 }
 
-function DimBars({ card, dims }: { card: Card; dims: Dimension[] }) {
-  const [selected, setSelected] = useState("");
+function DimBars({ card, dims, animate = true }: { card: Card; dims: Dimension[]; animate?: boolean }) {
   return (
-    <div className="bars">
-      {dims.map(d => {
+    <div className={"bars" + (animate ? " anim" : "")}>
+      {dims.map((d, i) => {
         const val = Number(card.score_breakdown?.[d.name] ?? 0);
-        const pct = d.max ? Math.max(0, Math.min(100, val * 100 / d.max)) : 0;
+        const pct = d.max ? Math.max(0, Math.min(100, Math.round((val * 100) / d.max))) : 0;
         return (
-          <button type="button" className="bar-row" key={d.name} aria-pressed={selected === d.name}
-            onClick={() => setSelected(selected === d.name ? "" : d.name)}>
+          <div className="bar-row" key={d.name} style={{ "--i": i } as CSSProperties}>
             <span className="bar-name">{labelFor(SHORT_DIMS[d.name] || d.name)}</span>
             <span className="bar-track">
               <span className="bar-fill" style={{ width: pct + "%" }} />
             </span>
-            <span className="bar-val">{val}<small>/{d.max}</small></span>
-          </button>
+            <span className="bar-val">
+              {val}
+              <small>/{d.max}</small>
+            </span>
+          </div>
         );
       })}
     </div>
@@ -284,7 +310,7 @@ function ScoreBadge({ card, dims, size = "lg" }: { card: Card; dims: Dimension[]
   const hover = useHover(context, { move: false, delay: { open: 80, close: 120 } });
   const click = useClick(context);
   const dismiss = useDismiss(context);
-  const role = useRole(context, { role: "dialog" });
+  const role = useRole(context, { role: "tooltip" });
   const { getReferenceProps, getFloatingProps } = useInteractions([hover, click, dismiss, role]);
   const tone = scoreTone(card.score);
 
@@ -298,7 +324,7 @@ function ScoreBadge({ card, dims, size = "lg" }: { card: Card; dims: Dimension[]
         data-score-badge={card.id}
         {...getReferenceProps()}
       >
-        <ScoreRing score={card.score} />
+        <ScoreRing score={card.score} tone={tone} size={size} />
       </button>
       {open && (
         <FloatingPortal>
@@ -353,7 +379,7 @@ function StatusSelect({
   );
 }
 
-function CopyButtons({ id, onCopy }: { id: string; onCopy: (text: string) => void }) {
+function CopyButtons({ id, onCopy }: { id: string; onCopy: (text: string, origin?: { x: number; y: number }) => void }) {
   return (
     <div className="copy-group">
       {(["深入", "采用", "跳过"] as const).map((verb) => (
@@ -362,7 +388,7 @@ function CopyButtons({ id, onCopy }: { id: string; onCopy: (text: string) => voi
           type="button"
           className="btn"
           data-copy-verb={verb}
-          onClick={() => onCopy(labelFor(verb) + " " + id)}
+          onClick={(e) => onCopy(labelFor(verb) + " " + id, { x: e.clientX, y: e.clientY })}
         >
           {tr("复制：", "Copy: ")}{labelFor(verb)} {id}
         </button>
@@ -371,7 +397,7 @@ function CopyButtons({ id, onCopy }: { id: string; onCopy: (text: string) => voi
   );
 }
 
-function Details({ card, dims, open = true }: { card: Card; dims: Dimension[]; open?: boolean }) {
+function Details({ card, dims }: { card: Card; dims: Dimension[] }) {
   const links: { label: string; url: string }[] = [];
   const src = safeUrl(card.source_url);
   if (src) links.push({ label: tr("原帖", "Source"), url: src });
@@ -382,10 +408,7 @@ function Details({ card, dims, open = true }: { card: Card; dims: Dimension[]; o
   return (
     <div className="detail-grid">
       <section>
-        <h3 className="breakdown-heading">
-          {tr("评分拆解", "Score breakdown")}
-          <NumberFlow value={open ? card.score : 0} animated={document.documentElement.dataset.fx !== "off"} />
-        </h3>
+        <h3>{tr("评分拆解", "Score breakdown")}</h3>
         <DimBars card={card} dims={dims} />
         <p className="muted">{card.score_reason}</p>
       </section>
@@ -432,6 +455,7 @@ function CardItem({
   status,
   expanded,
   highlight,
+  index,
   onStatus,
   onCopy,
   onToggle,
@@ -441,21 +465,52 @@ function CardItem({
   status: Status;
   expanded: boolean;
   highlight: boolean;
+  index: number;
   onStatus: (id: string, s: Status) => void;
   onCopy: (text: string) => void;
   onToggle: (id: string) => void;
 }) {
   const tone = scoreTone(card.score);
   const src = safeUrl(card.source_url);
-  const priority = card.tier === "优先提案";
+  const priority = card.score >= 80 || card.tier === "优先提案";
+  const frame = useRef(0);
+  const spot = useRef<HTMLSpanElement>(null);
+  const resetTilt = (el: HTMLElement) => {
+    cancelAnimationFrame(frame.current);
+    el.classList.remove("spot-on");
+    el.style.removeProperty("transform");
+  };
+  useLayoutEffect(() => {
+    if (expanded && spot.current?.parentElement) resetTilt(spot.current.parentElement);
+  }, [expanded]);
+  const onSpot = (e: ReactPointerEvent<HTMLElement>) => {
+    if (expanded || e.pointerType !== "mouse" || document.documentElement.dataset.fx === "off" ||
+        !window.matchMedia("(min-width: 821px) and (prefers-reduced-motion: no-preference)").matches) return;
+    const { currentTarget: el, clientX, clientY } = e;
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      if (!spot.current) return;
+      const r = el.getBoundingClientRect();
+      const x = clientX - r.left;
+      const y = clientY - r.top;
+      el.classList.add("spot-on");
+      el.style.transform = `perspective(1500px) rotateX(${(0.5 - y / r.height) * 2}deg) rotateY(${(x / r.width - 0.5) * 3}deg)`;
+      spot.current.style.transform = `translate3d(${x}px,${y}px,0)`;
+    });
+  };
   return (
     <article
       className={"card " + tone + (priority ? " priority" : "") + (highlight ? " flash" : "")}
       id={"card-" + card.id}
       data-card={card.id}
       data-tier={card.tier}
-      data-expanded={expanded}
+      style={{ "--i": Math.min(index, 8) } as CSSProperties}
+      onPointerMove={onSpot}
+      onPointerLeave={(e) => resetTilt(e.currentTarget)}
     >
+      <span ref={spot} className="spot" aria-hidden="true" />
+      <span className="holo" aria-hidden="true" />
+      {priority && <span className="pri-glint" aria-hidden="true" />}
       <div className="card-top">
         <ScoreBadge card={card} dims={dims} />
         <div className="meta">
@@ -506,7 +561,7 @@ function CardItem({
       <div className="details-anim" data-open={expanded ? "true" : "false"} aria-hidden={!expanded} inert={!expanded ? true : undefined}>
         <div className="details-clip">
           <div className="details">
-            <Details card={card} dims={dims} open={expanded} />
+            <Details card={card} dims={dims} />
           </div>
         </div>
       </div>
@@ -532,7 +587,7 @@ function TableView({
   expanded: Record<string, boolean>;
   highlight: string | null;
   onStatus: (id: string, s: Status) => void;
-  onCopy: (text: string) => void;
+  onCopy: (text: string, origin?: { x: number; y: number }) => void;
   onToggle: (id: string) => void;
 }) {
   const [sorting, setSorting] = useState<SortingState>([{ id: "score", desc: true }]);
@@ -606,13 +661,13 @@ function TableView({
           const src = safeUrl(c.source_url);
           return (
             <div className="t-actions">
-              <button type="button" className="btn xs" onClick={() => onCopy(labelFor("深入") + " " + c.id)} title={tr("复制：深入 ", "Copy: Explore ") + c.id}>
+              <button type="button" className="btn xs" onClick={(e) => onCopy(labelFor("深入") + " " + c.id, { x: e.clientX, y: e.clientY })} title={tr("复制：深入 ", "Copy: Explore ") + c.id}>
                 {tr("深入", "Explore")}
               </button>
-              <button type="button" className="btn xs" onClick={() => onCopy(labelFor("采用") + " " + c.id)} title={tr("复制：采用 ", "Copy: Adopt ") + c.id}>
+              <button type="button" className="btn xs" onClick={(e) => onCopy(labelFor("采用") + " " + c.id, { x: e.clientX, y: e.clientY })} title={tr("复制：采用 ", "Copy: Adopt ") + c.id}>
                 {tr("采用", "Adopt")}
               </button>
-              <button type="button" className="btn xs" onClick={() => onCopy(labelFor("跳过") + " " + c.id)} title={tr("复制：跳过 ", "Copy: Skip ") + c.id}>
+              <button type="button" className="btn xs" onClick={(e) => onCopy(labelFor("跳过") + " " + c.id, { x: e.clientX, y: e.clientY })} title={tr("复制：跳过 ", "Copy: Skip ") + c.id}>
                 {tr("跳过", "Skip")}
               </button>
               {src && (
@@ -673,8 +728,6 @@ function TableView({
                 key={row.id}
                 id={"card-" + c.id}
                 data-card={c.id}
-                data-tier={c.tier}
-                data-expanded={!!expanded[c.id]}
                 className={(highlight === c.id ? "flash " : "") + "row-" + scoreTone(c.score)}
               >
                 {row.getVisibleCells().map((cell) => (
@@ -768,9 +821,7 @@ function DemoStart() {
 export default function App() {
   const raw = window.__RADAR_DATA__;
   const data = english && raw?.demoEn ? raw.demoEn : raw;
-  const cards = useMemo(() => (data?.cards || []).map(c => ({
-    ...c, fit_for_user: c.fit_for_user ?? (c as Card & Record<string, string>)[LEGACY_FIT_KEY] ?? "",
-  })), [data]);
+  const cards = useMemo(() => (data?.cards || []).slice(), [data]);
   const policy = data?.policy || {};
   const state = data?.state || {};
   const dims: Dimension[] = policy.rubric?.dimensions || [
@@ -807,7 +858,7 @@ export default function App() {
   }, [data]);
   const [query, setQuery] = useState("");
   const [tier, setTier] = useState("全部");
-  const [statusFilter, setStatusFilter] = useState("当前");
+  const [statusFilter, setStatusFilter] = useState("全部");
   const [sort, setSort] = useState<"score" | "new">("score");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -815,18 +866,17 @@ export default function App() {
   const [rubricOpen, setRubricOpen] = useState(false);
   const [highlight, setHighlight] = useState<string | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
-  const [leaving, setLeaving] = useState<string[]>([]);
-  const [focus, setFocus] = useState(false);
-  const dockRef = useRef<HTMLElement>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
   const batchRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (!filtersOpen) return;
-    const outside = (e: PointerEvent) => {
-      if (!dockRef.current?.contains(e.target as Node)) setFiltersOpen(false);
-    };
-    document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
-  }, [filtersOpen]);
+    const el = headerRef.current;
+    if (!el) return;
+    const update = () => document.documentElement.style.setProperty("--header-h", el.offsetHeight + "px");
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -842,10 +892,8 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFiltersOpen(false);
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setFiltersOpen(false);
         setPaletteOpen((o) => !o);
       }
     };
@@ -862,38 +910,27 @@ export default function App() {
     [marks],
   );
 
-  const updateMark = useCallback((id: string, mark?: Marks[string]) => {
-    setMarks(prev => {
-      const next = { ...prev };
-      if (mark) next[id] = mark;
-      else delete next[id];
-      writeJSON(STATUS_KEY, next);
-      return next;
-    });
-  }, []);
-
   const onStatus = useCallback((id: string, s: Status) => {
     const card = cards.find(c => c.id === id);
     if (!card) return;
-    const previous = marks[id];
-    const reset = s === "未确认" || s === card.status;
-    const el = document.getElementById("card-" + id);
-    if (fxOn && s === "跳过" && el) {
-      setLeaving(ids => [...ids, id]);
-      const fade = el.animate([{ opacity: 1 }, { opacity: 0, transform: "scale(.98)" }], { duration: 180, easing: "ease-out" });
-      const finish = () => setLeaving(ids => ids.filter(value => value !== id));
-      fade.onfinish = fade.oncancel = finish;
-    }
-    updateMark(id, reset ? undefined : { status: s, original: card.status, source: card.source_url });
-    const message = reset ? id + tr(" 已恢复文件中的状态", " restored to its saved status")
-      : id + tr(" 已标记为「", " marked as ") + labelFor(s) + tr("」", "");
-    toast(message, {
-      id, description: reset ? undefined : tr("复制反馈发给助手后，才能写入工作区", "Send feedback to save this decision."),
-      action: s === "跳过" ? { label: tr("撤销", "Undo"), onClick: () => updateMark(id, previous) } : undefined,
+    setMarks((prev) => {
+      const next = { ...prev };
+      if (s === "未确认" || s === card.status) delete next[id];
+      else next[id] = { status: s, original: card.status, source: card.source_url };
+      writeJSON(STATUS_KEY, next);
+      return next;
     });
-  }, [cards, marks, fxOn, updateMark]);
+    if (s === "未确认" || s === card.status) {
+      toast(id + tr(" 已恢复文件中的状态", " restored to its saved status"));
+      return;
+    }
+    shock(id, s);
+    toast.success(id + tr(" 已标记为「", " marked as ") + labelFor(s) + tr("」", ""), { description: tr("复制反馈发给助手后，才能写入工作区", "Send your feedback to the assistant to save it.") });
+  }, [cards]);
 
-  const onCopy = useCallback((text: string) => {
+  const onCopy = useCallback((text: string, origin?: { x: number; y: number }) => {
+    const m = /^(深入|采用|跳过|Explore|Adopt|Skip)\s+(\S+)/.exec(text);
+    if (m) shock(m[2], STATUSES.find(s => labelFor(s) === m[1]) || m[1], origin && (origin.x || origin.y) ? origin : undefined);
     copyText(text).then((ok) => {
       if (ok) toast.success(tr("已复制：", "Copied: ") + text);
       else toast.error(tr("复制失败，请手动复制：", "Copy manually: ") + text);
@@ -919,16 +956,16 @@ export default function App() {
       setQuery("");
       setPeriod("");
       setTier("全部");
-      setStatusFilter(cards.some(c => c.id === cardId && statusOf(c) === "跳过") ? "跳过" : "当前");
+      setStatusFilter("全部");
       setHighlight(cardId);
       window.clearTimeout(flashTimer.current);
       flashTimer.current = window.setTimeout(() => setHighlight(null), 2200);
       window.setTimeout(() => {
         const el = document.getElementById("card-" + cardId);
-        if (el) el.scrollIntoView({ behavior: fxOn ? "smooth" : "instant", block: "center" });
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
       }, 120);
     },
-    [cards, statusOf, fxOn],
+    [],
   );
 
   const feedbackText = useMemo(() => {
@@ -964,7 +1001,6 @@ export default function App() {
   }, [feedbackText]);
 
   const clearMarks = useCallback(() => {
-    toast.dismiss();
     setMarks({});
     writeJSON(STATUS_KEY, {});
     toast(tr("已清除本地标记，恢复文件中的状态", "Local changes cleared. Saved decisions restored."));
@@ -975,8 +1011,7 @@ export default function App() {
     const list = cards.filter((c) => {
       if (period && c.report_date !== period) return false;
       if (tier !== "全部" && c.tier !== tier) return false;
-      const status = statusOf(c);
-      if (!leaving.includes(c.id) && (statusFilter === "当前" ? status === "跳过" : status !== statusFilter)) return false;
+      if (statusFilter !== "全部" && statusOf(c) !== statusFilter) return false;
       if (q) {
         const blob = [c.id, c.title, c.info_gap, c.fit_for_user, c.opportunity, c.first_step, c.source_author, c.source_handle, c.tier]
           .join(" ")
@@ -992,19 +1027,97 @@ export default function App() {
       });
     }
     return list;
-  }, [cards, period, tier, statusFilter, query, sort, statusOf, view, leaving]);
+  }, [cards, period, tier, statusFilter, query, sort, statusOf, view]);
+
+  const jumpTo = useCallback(
+    (id: string) => {
+      setQuery("");
+      setPeriod("");
+      setTier("全部");
+      setStatusFilter("全部");
+      setPaletteOpen(false);
+      setHighlight(id);
+      window.clearTimeout(flashTimer.current);
+      flashTimer.current = window.setTimeout(() => setHighlight(null), 1800);
+      window.setTimeout(() => {
+        const el = document.getElementById("card-" + id);
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 60);
+    },
+    [],
+  );
 
   const current = useMemo(() => cards.filter(c => c.report_date === reportDate), [cards, reportDate]);
   const verified = run.verified_posts_in_window ?? run.verified_posts_checked;
-  const nPriority = visible.filter(c => c.tier === "优先提案").length;
-  const nDiscussion = visible.filter(c => c.tier === "讨论候选").length;
+  const nPriority = current.filter(c => c.tier === "优先提案").length;
+  const nDiscussion = current.filter(c => c.tier === "讨论候选").length;
   const windowText = state.window_start_cst && state.window_end_cst
     ? state.window_start_cst + tr(" 至 ", " to ") + state.window_end_cst + tr("（北京时间）", " (UTC+8)")
     : tr("尚未记录扫描窗口", "No scan yet");
 
   const allExpanded = visible.length > 0 && visible.every((c) => expanded[c.id]);
 
-  const filtered = !!query || period !== reportDate || tier !== "全部" || statusFilter !== "当前";
+  useEffect(() => {
+    if (!fxOn || typeof IntersectionObserver === "undefined") return;
+    const nodes = Array.from(document.querySelectorAll<HTMLElement>(".card, .radar-table tbody tr[data-card]"));
+    const vh = window.innerHeight;
+    const pending: HTMLElement[] = [];
+    for (const n of nodes) {
+      if (n.dataset.revealed === "1") continue;
+      const r = n.getBoundingClientRect();
+      if (r.top < vh * 0.92) {
+        n.dataset.revealed = "1";
+        continue; // first screen: visible immediately, entrance handled by CSS stagger
+      }
+      n.classList.add("reveal-wait");
+      pending.push(n);
+    }
+    if (!pending.length) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const en of entries) {
+          if (!en.isIntersecting) continue;
+          const el = en.target as HTMLElement;
+          el.classList.remove("reveal-wait");
+          el.classList.add("reveal-in");
+          el.dataset.revealed = "1";
+          io.unobserve(el);
+        }
+      },
+      { rootMargin: "0px 0px -6% 0px", threshold: 0.05 },
+    );
+    pending.forEach((n) => io.observe(n));
+    // Safety net: reveal anything at or above the viewport (covers instant jumps where IO can miss).
+    let raf = 0;
+    const sweep = () => {
+      raf = 0;
+      const limit = window.innerHeight * 0.98;
+      for (const el of pending) {
+        if (el.dataset.revealed === "1") continue;
+        const r = el.getBoundingClientRect();
+        if (r.top < limit && r.bottom > 0) {
+          el.classList.remove("reveal-wait");
+          el.classList.add("reveal-in");
+          el.dataset.revealed = "1";
+          io.unobserve(el);
+        } else if (r.bottom <= 0) {
+          el.classList.remove("reveal-wait");
+          el.dataset.revealed = "1";
+          io.unobserve(el);
+        }
+      }
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(sweep);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      io.disconnect();
+      window.removeEventListener("scroll", onScroll);
+      if (raf) cancelAnimationFrame(raf);
+      pending.forEach((n) => n.classList.remove("reveal-wait"));
+    };
+  }, [fxOn, view, visible]);
 
   if (!data) {
     return (
@@ -1017,13 +1130,64 @@ export default function App() {
 
   return (
     <>
-      <header className="top">
+      <Backdrop active={fxOn} dark={theme === "dark"} />
+      <header className="top" ref={headerRef}>
         <div className="top-in">
-          <h1><Icon name="radar" />{tr("每日信息差雷达", "Info Gap Radar")}
-            <span className="live-label">{demo ? tr("示例", "Demo") : tr("离线", "Offline")}</span>
-          </h1>
+          <div className="brand">
+            <h1>
+              <span className="live" aria-hidden="true"><span className="live-core" /></span>
+              {tr("每日信息差雷达", "Info Gap Radar")}
+              <button type="button" className="language" lang={english ? "zh-CN" : "en"} onClick={switchLanguage}>
+                {english ? "中文" : "English"}
+              </button>
+              <span className="live-label">{demo ? tr("示例", "Demo") : tr("离线", "Offline")}</span>
+            </h1>
+            <div className="win">
+              {windowText}
+            </div>
+          </div>
+          <div className="kpis" data-kpis>
+            <span className="kpi">
+              <b>
+                {verified ?? "—"}
+              </b>
+              {tr("核实原帖", "Checked")}
+            </span>
+            <span className="kpi">
+              <b>
+                <NumberFlow value={current.length} />
+              </b>
+              {tr("本期入围", "Shortlisted")}
+            </span>
+            <span className="kpi hi">
+              <b>
+                <NumberFlow value={nPriority} />
+              </b>
+              {tr("优先提案", "Priority")}
+            </span>
+            <span className="kpi mid">
+              <b>
+                <NumberFlow value={nDiscussion} />
+              </b>
+              {tr("讨论候选", "Consider")}
+            </span>
+          </div>
           <div className="top-actions">
-            <LanguageSwitch motion={fxOn} />
+            <button type="button" className="icon-btn kbd-btn" onClick={() => setPaletteOpen(true)} data-open-palette>
+              {tr("搜索", "Search")} <kbd>⌘K</kbd>
+            </button>
+            <Seg
+              className="view-seg"
+              dataAttr="view"
+              label={tr("视图", "View")}
+              value={view}
+              onChange={(v) => switchView(v as View)}
+              options={[
+                { value: "card", label: tr("卡片", "Cards") },
+                { value: "table", label: tr("表格", "Table") },
+                { value: "graph", label: tr("图谱", "Graph") },
+              ]}
+            />
             <button type="button" className="icon-btn" onClick={() => setRubricOpen(true)}>
               {tr("评分标准", "Scoring")} {policy.version || "v1"}
             </button>
@@ -1031,14 +1195,13 @@ export default function App() {
               type="button"
               className={"icon-btn fx-btn" + (fxOn ? " on" : "")}
               onClick={() => setFx((v) => !v)}
-              disabled={reducedMotion}
               data-fx-toggle
               aria-pressed={fxOn}
               aria-label={tr("动效", "Effects")}
-              title={reducedMotion ? tr("系统已开启「减少动态效果」，动效已停用", "Reduced motion enabled") : fx ? tr("关闭动效", "Disable effects") : tr("开启动效", "Enable effects")}
+              title={reducedMotion ? tr("系统已开启「减少动态效果」，动效已停用", "Reduced motion enabled") : fx ? tr("切换到简洁模式", "Disable effects") : tr("开启炫酷动效", "Enable effects")}
             >
               <span className="fx-ico" aria-hidden="true">{fxOn ? "✦" : "○"}</span>
-              {fxOn ? tr("动效开启", "Effects on") : tr("动效关闭", "Effects off")}
+              {fxOn ? tr("炫酷动效", "Effects on") : tr("简洁模式", "Effects off")}
             </button>
             <button
               type="button"
@@ -1055,43 +1218,37 @@ export default function App() {
         </div>
       </header>
 
-      <main className="wrap" data-focus={focus}>
-        <section className="hero" data-hero>
-          <div>
-            <h2>{demo ? tr("哪些机会值得你花时间？", "Which ideas are worth testing?") : tr("机会概览", "Opportunity overview")}</h2>
-            <p>{demo ? tr("浏览示例，或让联网 AI 按你的技能和预算寻找机会。", "Explore samples or ask AI to find opportunities that fit your skills and budget.") : windowText}</p>
+      <main className="wrap">
+        <section className={demo ? "hero demo-hero" : "hero"} data-hero>
+          <RadarScope cards={current} active={fxOn} />
+          <div className="hero-text">
+            {demo ? (
+              <>
+                <div className="hero-kicker">{tr("示例看板", "Demo")} · {current.length}{tr(" 张机会卡", " opportunities")}</div>
+                <div className="hero-title">{tr("哪些机会值得你花时间？", "Which ideas are worth testing?")}</div>
+                <p>{tr("先看下面的示例，或让联网 AI 按你的技能和预算找机会。", "Explore sample cards or ask an AI to find leads that fit your skills and budget.")}</p>
+              </>
+            ) : (
+              <>
+                <div className="hero-kicker"><span className="hero-dot" />{tr("最近一期", "Latest report")} · {reportDate || tr("尚未扫描", "No scan yet")}</div>
+                <div className="hero-title">{tr("本期新增", "Shortlisted")} <b>{current.length}</b>{tr(" 条机会", " opportunities")}</div>
+                <div className="hero-sub">
+                  <span className="hero-chip pri"><i />{tr("优先提案", "Priority")} {nPriority}</span>
+                  <span className="hero-chip"><i />{tr("讨论候选", "Consider")} {nDiscussion}</span>
+                  <span className="hero-chip dim">{tr("核实原帖", "Checked")} {verified ?? "—"}</span>
+                </div>
+                <div className="hero-note">{cards.length ? tr("累计 ", "Total: ") + cards.length + tr(" 张卡片。标记后复制反馈发给助手，下次扫描可参考你的决定。", " cards. Copy decisions to your assistant to guide the next scan.") : tr("请先告诉助手你的技能、时间、预算和目标，再发起首次扫描。", "Tell your assistant about your skills, time, budget and goals before scanning.")}</div>
+              </>
+            )}
           </div>
           {demo && <DemoStart />}
         </section>
         {view !== "graph" && (
           <>
-          <div className="kpis" data-kpis>
-            <span className="kpi">
-              <b>
-                {verified == null ? "—" : <NumberFlow animated={fxOn} value={verified} />}
-              </b>
-              {tr("本期核实", "Checked")}
-            </span>
-            <span className="kpi">
-              <b>
-                <NumberFlow animated={fxOn} value={visible.length} />
-              </b>
-              {tr("当前机会", "In view")}
-            </span>
-            <span className="kpi hi">
-              <b>
-                <NumberFlow animated={fxOn} value={nPriority} />
-              </b>
-              {tr("优先提案", "Priority")}
-            </span>
-            <span className="kpi mid">
-              <b>
-                <NumberFlow animated={fxOn} value={nDiscussion} />
-              </b>
-              {tr("讨论候选", "Consider")}
-            </span>
-          </div>
-            <div className="toolbar">
+            <button type="button" className="icon-btn filter-toggle" aria-expanded={filtersOpen} aria-controls="radar-filters" onClick={() => setFiltersOpen(!filtersOpen)}>
+              {filtersOpen ? tr("收起筛选", "Hide filters") : tr("搜索与筛选", "Search & filter")} · {period || tr("全部日期", "All dates")} · {visible.length}/{cards.length}
+            </button>
+            <div id="radar-filters" className="filters" data-open={filtersOpen}>
               {reportDate && (
                 <select className="sort" aria-label={tr("报告日期", "Report date")} value={period} onChange={e => setPeriod(e.target.value)}>
                   <option value={reportDate}>{tr("本期", "Latest")} · {reportDate}</option>
@@ -1099,6 +1256,30 @@ export default function App() {
                   {reportDates.filter(d => d !== reportDate).map(d => <option key={d} value={d}>{d}</option>)}
                 </select>
               )}
+              <input
+                className="search"
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={tr("搜索标题、编号或关键词", "Search title, ID or keyword")}
+                aria-label={tr("搜索", "Search")}
+              />
+              <Seg
+                label={tr("分级", "Tier")}
+                prefix={tr("分级", "Tier")}
+                dataAttr="tier"
+                value={tier}
+                onChange={setTier}
+                options={["全部", "优先提案", "讨论候选"].map((v) => ({ value: v, label: labelFor(v) }))}
+              />
+              <Seg
+                label={tr("状态", "Decision")}
+                prefix={tr("状态", "Decision")}
+                dataAttr="status"
+                value={statusFilter}
+                onChange={setStatusFilter}
+                options={["全部", ...STATUSES].map((v) => ({ value: v, label: labelFor(v) }))}
+              />
               {view === "card" && (
                 <select className="sort" value={sort} onChange={(e) => setSort(e.target.value as "score" | "new")} aria-label={tr("排序", "Sort")}>
                   <option value="score">{tr("评分最高", "Top score")}</option>
@@ -1120,11 +1301,13 @@ export default function App() {
                 {allExpanded ? tr("全部收起", "Collapse all") : tr("全部展开", "Expand all")}
               </button>
             </div>
-            {filtered && <button className="reset" onClick={() => {
-              setPeriod(reportDate); setQuery(""); setTier("全部"); setStatusFilter("当前");
-            }}>{[query, tier, statusFilter, period || tr("全部日期", "All dates")].filter(v => v && v !== "全部" && v !== "当前").map(labelFor).join(" · ")} × {tr("重置", "Reset")}</button>}
           </>
         )}
+
+        {view !== "graph" && <p className="count" data-count>
+          {tr("显示", "Showing")} <NumberFlow value={visible.length} /> / {cards.length}{tr(" 张", " cards")}
+          {view === "table" && <span className="count-hint"> · {tr("点击表头可按评分、编号、分级、核实或时间排序", "Select a column to sort")}</span>}
+        </p>}
 
         {view === "graph" && (
           <GraphView
@@ -1140,10 +1323,11 @@ export default function App() {
         {view !== "graph" && visible.length === 0 && <div className="empty">{!cards.length ? tr("还没有机会卡。", "No cards yet.") : period === reportDate && !current.length ? tr("本期无新增。选择“全部日期”查看历史机会。", "No new cards. Choose All dates to browse earlier reports.") : tr("没有符合当前筛选的卡片。", "No cards match your filters.")}</div>}
 
         {view === "graph" ? null : view === "card"
-          ? <div className="card-list">
-            {visible.map((c) => (
+          ? <div className="card-list" key={tier + "|" + statusFilter + "|" + sort}>
+            {visible.map((c, i) => (
               <CardItem
                 key={c.id}
+                index={i}
                 card={c}
                 dims={dims}
                 status={statusOf(c)}
@@ -1168,66 +1352,6 @@ export default function App() {
               />
             )}
       </main>
-
-      <nav className="dock" ref={dockRef} aria-label={tr("看板控制", "Dashboard controls")}>
-        <button className="quick" type="button" data-open-palette aria-label={tr("搜索", "Search")}
-          onClick={() => { setFiltersOpen(false); setPaletteOpen(true); }}>
-          <Icon name="search" /><SearchHint motion={fxOn} /><kbd>Ctrl K</kbd>
-        </button>
-        <Seg
-          className="view-seg"
-          dataAttr="view"
-          label={tr("视图", "View")}
-          value={view}
-          onChange={(v) => { setFiltersOpen(false); switchView(v as View); }}
-          options={[
-            { value: "card", label: tr("卡片", "Cards") },
-            { value: "table", label: tr("表格", "Table") },
-            { value: "graph", label: tr("图谱", "Graph") },
-          ]}
-        />
-        {view !== "graph" && <>
-          <button type="button" className="dock-tool" aria-pressed={focus} data-focus-toggle
-            aria-label={tr("专注优先提案", "Focus on priority")} title={tr("专注优先提案", "Focus on priority")}
-            onClick={() => { setFiltersOpen(false); setFocus(!focus); }}>
-            <Icon name="focus" /><span>{tr("专注", "Focus")}</span>
-          </button>
-          <button type="button" className="dock-tool" aria-expanded={filtersOpen} aria-controls="radar-filters"
-            aria-label={tr("筛选", "Filter")} data-filtered={filtered} onClick={() => setFiltersOpen(!filtersOpen)}>
-            <Icon name="filter" /><span>{tr("筛选", "Filter")}</span>
-          </button>
-          <div id="radar-filters" className="filters" hidden={!filtersOpen}>
-            <div className="filter-head">
-              <span data-count>{tr("显示", "Showing")} <NumberFlow animated={fxOn} value={visible.length} /> / {cards.length}</span>
-              <button className="icon-btn" onClick={() => setFiltersOpen(false)}>{tr("完成", "Done")}</button>
-            </div>
-            <input
-              className="search"
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={tr("搜索标题、编号或关键词", "Search title, ID or keyword")}
-              aria-label={tr("搜索", "Search")}
-            />
-            <Seg
-              label={tr("分级", "Tier")}
-              prefix={tr("分级", "Tier")}
-              dataAttr="tier"
-              value={tier}
-              onChange={setTier}
-              options={["全部", "优先提案", "讨论候选"].map((v) => ({ value: v, label: labelFor(v) }))}
-            />
-            <Seg
-              label={tr("状态", "Decision")}
-              dataAttr="status"
-              value={statusFilter}
-              onChange={setStatusFilter}
-              options={["当前", ...STATUSES].map((v) => ({ value: v, label: labelFor(v) }))}
-            />
-            <small>{tr("默认隐藏已跳过的卡片。选择「跳过」可查看。", "Skipped cards are hidden by default. Choose Skip to view them.")}</small>
-          </div>
-        </>}
-      </nav>
 
       {feedbackText && (
         <div className="batch" role="status" data-batch ref={batchRef}>
@@ -1310,7 +1434,7 @@ export default function App() {
               <Command.Item
                 key={c.id}
                 value={[c.id, c.title, c.info_gap, c.tier].join(" ")}
-                onSelect={() => openCardFromGraph(c.id)}
+                onSelect={() => jumpTo(c.id)}
               >
                 <span className={"cmd-score " + scoreTone(c.score)}>{c.score}</span>
                 <span className="cmd-id">{c.id}</span>
@@ -1347,7 +1471,6 @@ export default function App() {
                 key={"tier-" + labelFor(v)}
                 value={tr("按分级筛选 ", "Filter by tier ") + labelFor(v)}
                 onSelect={() => {
-                  if (view === "graph") setView("card");
                   setTier(v);
                   setPaletteOpen(false);
                 }}
@@ -1355,12 +1478,11 @@ export default function App() {
                 {tr("分级：", "Tier: ")}{labelFor(v)}
               </Command.Item>
             ))}
-            {["当前", ...STATUSES].map((v) => (
+            {["全部", ...STATUSES].map((v) => (
               <Command.Item
                 key={"status-" + labelFor(v)}
                 value={tr("按状态筛选 ", "Filter by decision ") + labelFor(v)}
                 onSelect={() => {
-                  if (view === "graph") setView("card");
                   setStatusFilter(v);
                   setPaletteOpen(false);
                 }}
@@ -1386,11 +1508,12 @@ export default function App() {
       </Command.Dialog>
 
       <Toaster
-        position="top-right"
+        position="bottom-right"
         theme={theme}
+        richColors
         closeButton={false}
-        offset={{ top: 20, right: 16 }}
-        mobileOffset={{ top: 16, right: 12, left: 12 }}
+        offset={{ bottom: 20, right: 16 }}
+        mobileOffset={{ bottom: 16, right: 12, left: 12 }}
       />
     </>
   );

@@ -620,18 +620,13 @@ export function GraphView({
     (ts: number) => {
       timeRef.current = ts;
       if (alphaRef.current > 0.01) {
-        if (fxOn) step();
-        else {
-          // Settle offscreen in a bounded pass for reduced motion.
-          for (let i = 0; i < 40 && alphaRef.current > 0.01; i++) step();
-          alphaRef.current = 0;
-        }
+        step();
         if (!userMovedView.current) fit();
         if (alphaRef.current <= 0.01 && !fittedOnce.current) fittedOnce.current = true;
       }
       draw();
       const animating = fxOn && !document.hidden;
-      if (alphaRef.current > 0.01 || animating) {
+      if (alphaRef.current > 0.01 || animating || selectedRef.current) {
         rafRef.current = requestAnimationFrame(loop);
       } else {
         runningRef.current = false;
