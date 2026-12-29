@@ -423,3 +423,124 @@ class VerificationTests(unittest.TestCase):
         preview = html.split('<div id="root">', 1)[1].split("</div>", 1)[0]
         self.assertIn("与你的匹配", preview)
         self.assertIn("前端", preview)
+
+    def test_outcome_tracking_validation_and_roi_review(self):
+        # Recording testing auto-promotes 未确认 -> 采用 and preserves partial fields on update
+        self.cli("outcome", 0, "--card", "EX-001", "--stage", "testing", "--hours", "2", "--cost", "50", "--note", "联系 3 个团队")
+        cards = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(cards[0]["status"], "采用")
+        self.assertEqual(cards[0]["outcome"]["stage"], "验证中")
+        self.assertEqual(cards[0]["outcome"]["cost"], 50.0)
+
+        # Second update keeps cost=50 while advancing stage, hours, revenue
+        self.cli("outcome", 0, "--card", "EX-001", "--stage", "won", "--hours", "4", "--revenue", "850", "--note", "首单成交")
+        cards = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(cards[0]["outcome"]["stage"], "已成交")
+        self.assertEqual(cards[0]["outcome"]["cost"], 50.0)
+        self.assertEqual(cards[0]["outcome"]["revenue"], 850.0)
+        self.cli("validate", 0)
+
+        # Skip EX-002 to trigger score calibration & preference signal
+        self.cli("feedback", 0, "--card", "EX-002", "--action", "跳过", "--reason", "未核实付费意愿")
+        zh_review = self.cli("review", 0, "--days", "7")
+        self.assertIn("实战投入与真实收益", zh_review)
+        self.assertIn("实际收入 ¥850", zh_review)
+        self.assertIn("净收益 ¥800", zh_review)
+        self.assertIn("¥200/小时", zh_review)
+        self.assertIn("偏好信号", zh_review)
+
+        en_review = self.cli("review", 0, "--days", "7", "--lang", "en")
+        self.assertIn("Real-world execution & ROI", en_review)
+        self.assertIn("revenue ¥850", en_review)
+        self.assertIn("Preference signal", en_review)
+
+        # Validation rejects bad outcome fields
+        self.cli("outcome", 1, "--card", "EX-001", "--stage", "won", "--hours", "-1")
+        self.cli("outcome", 1, "--card", "NO-CARD", "--stage", "won")
+        self.cli("outcome", 1, "--card", "EX-001", "--stage", "bogus")
+        cards[0]["outcome"]["revenue"] = -10
+        self.path.write_text(json.dumps(cards), encoding="utf-8")
+        self.assertIn("outcome.revenue", self.cli("validate", 1))
+
+    def test_policy_feeds_validation(self):
+        pol_path = self.directory / "policy.json"
+        pol = json.loads(pol_path.read_text(encoding="utf-8"))
+        pol["feeds"] = ["https://example.org/rss.xml"]
+        pol_path.write_text(json.dumps(pol), encoding="utf-8")
+        self.cli("validate", 0)
+        pol["feeds"] = ["file:///etc/passwd"]
+        pol_path.write_text(json.dumps(pol), encoding="utf-8")
+        self.assertIn("feeds[0]", self.cli("validate", 1))
+
+    def test_fetch_dedup_partial_failure_and_isolation(self):
+        from datetime import datetime, timezone
+
+        now_ts = int(datetime.now(timezone.utc).timestamp())
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        old_iso = "2020-01-01T00:00:00Z"
+
+        # Add one seen_id and one custom feed in workspace
+        state_p = self.directory / "state.json"
+        st = json.loads(state_p.read_text(encoding="utf-8"))
+        st["seen_ids"].append("hn:100")
+        state_p.write_text(json.dumps(st), encoding="utf-8")
+        pol_p = self.directory / "policy.json"
+        pol = json.loads(pol_p.read_text(encoding="utf-8"))
+        pol["feeds"] = ["https://blog.example.org/feed.xml"]
+        pol_p.write_text(json.dumps(pol), encoding="utf-8")
+        cards_before = self.path.read_bytes()
+        state_before = state_p.read_bytes()
+
+        hn_json = json.dumps({
+            "hits": [
+                {"objectID": "100", "title": "Already Seen", "url": "https://seen.example.org/1", "author": "a", "points": 50, "num_comments": 10, "created_at_i": now_ts},
+                {"objectID": "101", "title": "Already In Cards", "url": "https://llmstxt.org/?utm_source=hn", "author": "b", "points": 30, "num_comments": 5, "created_at_i": now_ts},
+                {"objectID": "102", "title": "Show HN: Paid Micro Tool", "url": "https://micro.example.org/tool", "author": "alice", "points": 88, "num_comments": 24, "created_at_i": now_ts, "story_text": "<p>First $500 MRR</p>"},
+            ]
+        }).encode("utf-8")
+
+        gh_json = json.dumps({
+            "items": [
+                {"id": 9001, "full_name": "org/dup-tool", "html_url": "https://micro.example.org/tool/", "owner": {"login": "org"}, "stargazers_count": 120, "forks_count": 10, "language": "Python", "created_at": now_iso, "description": "Duplicate URL across source"},
+                {"id": 9002, "full_name": "org/new-agent-kit", "html_url": "https://github.com/org/new-agent-kit", "owner": {"login": "org"}, "stargazers_count": 210, "forks_count": 19, "language": "TypeScript", "created_at": now_iso, "description": "Zero-dep agent toolkit"},
+            ]
+        }).encode("utf-8")
+
+        rss_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel>
+          <item><guid>r1</guid><title>Fresh RSS Signal</title><link>https://blog.example.org/post-1</link><pubDate>{now_iso}</pubDate><description>Actionable niche</description></item>
+          <item><guid>r2</guid><title>Ancient Post</title><link>https://blog.example.org/old</link><pubDate>{old_iso}</pubDate><description>Too old</description></item>
+        </channel></rss>""".encode("utf-8")
+
+        def fake_fetch(url, timeout=15, extra_headers=None):
+            if "hn.algolia.com" in url:
+                return hn_json
+            if "api.github.com" in url:
+                return gh_json
+            if "producthunt.com" in url:
+                raise OSError("temporary timeout")
+            if "blog.example.org" in url:
+                return rss_xml
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with patch("radar_cli.fetch_url", side_effect=fake_fetch):
+            out = self.cli("fetch", 0, "--sources", "hn,github,ph,rss", "--hours", "72")
+        self.assertIn("Show HN: Paid Micro Tool", out)
+        self.assertIn("org/new-agent-kit", out)
+        self.assertIn("Fresh RSS Signal", out)
+        self.assertNotIn("Already Seen", out)
+        self.assertNotIn("Already In Cards", out)
+        self.assertNotIn("Ancient Post", out)
+        self.assertIn("ph: temporary timeout", self.stderr.getvalue())
+
+        cand_path = self.directory / "candidates.json"
+        self.assertTrue(cand_path.is_file())
+        saved = json.loads(cand_path.read_text(encoding="utf-8"))
+        self.assertEqual([c["source_id"] for c in saved["candidates"]], ["hn:102", "gh:9002", "rss:blog.example.org:r1"])
+        self.assertEqual(saved["skipped_seen"], 3)
+        # Must NOT touch cards.json or state.json!
+        self.assertEqual(self.path.read_bytes(), cards_before)
+        self.assertEqual(state_p.read_bytes(), state_before)
+
+        # Reject unsafe feed scheme
+        self.cli("fetch", 1, "--sources", "rss", "--feed", "file:///etc/hosts")

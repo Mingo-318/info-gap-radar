@@ -15,7 +15,7 @@ description: 为使用者寻找可转化为收入的信息差。首次运行先�
 | --- | --- |
 | `SKILL.md` | 本文件，完整工作流 |
 | `PROMPT_LITE.md` | 可直接粘贴给任何联网 AI 的精简提示词（轻量模式） |
-| `radar_cli.py` | 零依赖 Python 3 命令行：init / validate / brief / render / feedback / review / demo |
+| `radar_cli.py` | 零依赖 Python 3 命令行：init / fetch / validate / brief / render / feedback / outcome / review / demo |
 | `template.html` | 三合一离线看板模板（卡片 / 表格 / 知识图谱） |
 | `examples/` | 脱敏示例数据 |
 | `radar-demo.html` | 用示例数据生成的演示看板 |
@@ -79,7 +79,7 @@ description: 为使用者寻找可转化为收入的信息差。首次运行先�
 
 ### 2.2 检索
 
-按 `policy.json` 的 `search_queries` 和 `supplement_sources` 检索。记录检索到的条数、进入核验的条数。
+按 `policy.json` 的 `search_queries` 和 `supplement_sources` 检索。完整模式下，也可先运行 `python3 radar_cli.py fetch --dir ./workspace` 从公开源（HN / GitHub / Product Hunt 及 `policy.json["feeds"]` 中的自定义 RSS/Atom）拉取并自动去重生成 `candidates.json`，再对其中的候选逐条打开原页面核实。记录检索到的条数、进入核验的条数。
 
 ### 2.3 逐条核验
 
@@ -226,6 +226,7 @@ description: 为使用者寻找可转化为收入的信息差。首次运行先�
 
 - 看板批量复制的反馈用 `python3 radar_cli.py feedback --text "深入 IG-001；跳过 IG-002：需要额外付费工具"`（单条可附带原因，也可只写动作和编号）。
 - 带原因的单卡决定也可用 `python3 radar_cli.py feedback --card IG-003 --action 跳过 --reason "需要额外付费工具"`。
+- 当用户汇报实际尝试进展、投入时间、成本或真实收入时，运行 `python3 radar_cli.py outcome --card IG-001 --stage 已成交 --hours 4 --cost 0 --revenue 800 --note "首单成交"` 记录实战结果（阶段支持 `验证中 / 已成交 / 暂停 / 已放弃`），再执行 `validate` 和 `render`。
 - 执行成功后运行 `validate` 和 `render`，把更新后的看板交给用户。CLI 已写入状态和日志，无需再次手改 JSON。
 - 下一轮扫描前运行 `python3 radar_cli.py review --days 7`，结合具体卡片和反馈原因，避免重复推荐用户已明确排除的机会。没有记录时不要推断偏好。
 

@@ -27,7 +27,7 @@ import {
 } from "@floating-ui/react";
 import { Toaster, toast } from "sonner";
 import NumberFlow from "@number-flow/react";
-import { STATUSES, type Card, type Dimension, type RadarData, type Status } from "./types";
+import { STATUSES, type Card, type CardOutcome, type Dimension, type FeedbackEntry, type RadarData, type Status } from "./types";
 import { Backdrop, RadarScope, shock } from "./fx";
 import { GraphView, TYPE_META, type GraphData } from "./GraphView";
 
@@ -111,6 +111,75 @@ function scoreTone(score: number) {
   if (score >= 80) return "hi";
   if (score >= 60) return "mid";
   return "low";
+}
+
+function fmtMoney(amount: number, currency = "CNY") {
+  const cur = (currency || "CNY").toUpperCase();
+  const sign = amount < 0 ? "-" : "";
+  const val = Math.abs(amount);
+  const num = Math.abs(val - Math.round(val)) < 1e-6
+    ? Math.round(val).toLocaleString("en-US")
+    : val.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (cur === "CNY") return `${sign}¥${num}`;
+  if (cur === "USD") return `${sign}$${num}`;
+  return `${sign}${cur} ${num}`;
+}
+
+function outcomeTone(stage?: string) {
+  if (stage === "已成交") return "won";
+  if (stage === "验证中") return "testing";
+  if (stage === "暂停") return "paused";
+  return "dropped";
+}
+
+function cardToMarkdown(card: Card, dims: Dimension[]) {
+  const breakdown = dims
+    .map((d) => `${labelFor(SHORT_DIMS[d.name] || d.name)} ${card.score_breakdown?.[d.name] ?? 0}/${d.max}`)
+    .join(" · ");
+  const lines = [
+    `### ${card.id} · ${card.title} (${card.score}${tr(" 分", " pts")} · ${labelFor(card.tier)})`,
+    `- ${tr("核验状态", "Evidence")}: ${labelFor(card.verification_status)} · ${card.source_url}`,
+    `- ${tr("评分明细", "Breakdown")}: ${breakdown}`,
+    `- ${tr("信息差", "Info gap")}: ${card.info_gap}`,
+    `- ${tr("你的切入", "Fit")}: ${fitOf(card)}`,
+    `- ${tr("最小验证一步", "First test")}: ${card.first_step}`,
+    `- ${tr("风险与成本", "Risks & cost")}: ${card.risks_and_cost}`,
+  ];
+  if (card.outcome) {
+    const o = card.outcome;
+    const cur = o.currency || "CNY";
+    lines.push(
+      `- ${tr("实战进展", "Outcome")}: [${labelFor(o.stage)}] ${Number(o.hours || 0).toFixed(1)}h · ` +
+      `${tr("成本", "cost")} ${fmtMoney(Number(o.cost || 0), cur)} · ` +
+      `${tr("收入", "revenue")} ${fmtMoney(Number(o.revenue || 0), cur)}` +
+      (o.note ? ` — ${o.note}` : ""),
+    );
+  }
+  return lines.join("\n");
+}
+
+function OutcomeStrip({ outcome }: { outcome: CardOutcome }) {
+  const cur = outcome.currency || "CNY";
+  const hours = Number(outcome.hours || 0);
+  const cost = Number(outcome.cost || 0);
+  const rev = Number(outcome.revenue || 0);
+  const net = rev - cost;
+  return (
+    <div className={"outcome-strip " + outcomeTone(outcome.stage)} data-outcome-strip>
+      <span className="outcome-stage">{labelFor(outcome.stage)}</span>
+      <span className="outcome-stats">
+        {hours > 0 && <span>{hours.toFixed(1)}h</span>}
+        <span>{tr("成本", "Cost")} {fmtMoney(cost, cur)}</span>
+        <span>{tr("收入", "Rev")} {fmtMoney(rev, cur)}</span>
+        {(rev > 0 || cost > 0) && (
+          <span className={net >= 0 ? "outcome-net pos" : "outcome-net neg"}>
+            {tr("净收益", "Net")} {net > 0 ? "+" : ""}{fmtMoney(net, cur)}
+          </span>
+        )}
+      </span>
+      {outcome.note && <span className="outcome-note">{outcome.note}</span>}
+    </div>
+  );
 }
 
 function isStatus(v: string): v is Status {
@@ -412,7 +481,7 @@ function CopyButtons({ id, onCopy }: { id: string; onCopy: (text: string, origin
   );
 }
 
-function Details({ card, dims }: { card: Card; dims: Dimension[] }) {
+function Details({ card, dims, onCopySummary }: { card: Card; dims: Dimension[]; onCopySummary?: (card: Card) => void }) {
   const links: { label: string; url: string }[] = [];
   const src = safeUrl(card.source_url);
   if (src) links.push({ label: tr("原帖", "Source"), url: src });
@@ -450,13 +519,20 @@ function Details({ card, dims }: { card: Card; dims: Dimension[] }) {
           <b>{tr("核实说明：", "Evidence: ")}</b>
           {card.verification_note}
         </p>
-        <p className="links">
-          {links.map((l) => (
-            <a key={l.url + l.label} href={l.url} target="_blank" rel="noopener noreferrer">
-              {l.label} ↗
-            </a>
-          ))}
-        </p>
+        <div className="detail-foot">
+          <p className="links">
+            {links.map((l) => (
+              <a key={l.url + l.label} href={l.url} target="_blank" rel="noopener noreferrer">
+                {l.label} ↗
+              </a>
+            ))}
+          </p>
+          {onCopySummary && (
+            <button type="button" className="btn xs" data-copy-summary={card.id} onClick={() => onCopySummary(card)}>
+              {tr("复制 Markdown 摘要", "Copy Markdown")}
+            </button>
+          )}
+        </div>
       </section>
     </div>
   );
@@ -476,6 +552,7 @@ function CardItem({
   onStatus,
   onReason,
   onCopy,
+  onCopySummary,
   onToggle,
 }: {
   card: Card;
@@ -489,6 +566,7 @@ function CardItem({
   onStatus: (id: string, s: Status) => void;
   onReason: (id: string, reason: string) => void;
   onCopy: (text: string, origin?: { x: number; y: number }) => void;
+  onCopySummary: (card: Card) => void;
   onToggle: (id: string) => void;
 }) {
   const tone = scoreTone(card.score);
@@ -565,6 +643,8 @@ function CardItem({
         </div>
       </div>
 
+      {card.outcome && <OutcomeStrip outcome={card.outcome} />}
+
       <div className="actions">
         <CopyButtons id={card.id} onCopy={onCopy} />
         <div className="right-group">
@@ -600,7 +680,7 @@ function CardItem({
       <div className="details-anim" data-open={expanded ? "true" : "false"} aria-hidden={!expanded} inert={!expanded ? true : undefined}>
         <div className="details-clip">
           <div className="details">
-            <Details card={card} dims={dims} />
+            <Details card={card} dims={dims} onCopySummary={onCopySummary} />
           </div>
         </div>
       </div>
@@ -618,6 +698,7 @@ function TableView({
   highlight,
   onStatus,
   onCopy,
+  onCopySummary,
   onToggle,
 }: {
   cards: Card[];
@@ -627,6 +708,7 @@ function TableView({
   highlight: string | null;
   onStatus: (id: string, s: Status) => void;
   onCopy: (text: string, origin?: { x: number; y: number }) => void;
+  onCopySummary: (card: Card) => void;
   onToggle: (id: string) => void;
 }) {
   const [sorting, setSorting] = useState<SortingState>([{ id: "score", desc: true }]);
@@ -780,7 +862,7 @@ function TableView({
                   <td colSpan={row.getVisibleCells().length}>
                     <div className="details-anim" data-open="true">
                       <div className="details-clip">
-                        <Details card={c} dims={dims} />
+                        <Details card={c} dims={dims} onCopySummary={onCopySummary} />
                       </div>
                     </div>
                   </td>
@@ -905,6 +987,7 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [rubricOpen, setRubricOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [highlight, setHighlight] = useState<string | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
   const headerRef = useRef<HTMLElement | null>(null);
@@ -1021,6 +1104,14 @@ export default function App() {
       else toast.error(tr("复制失败，请手动复制：", "Copy manually: ") + text);
     });
   }, []);
+
+  const onCopySummary = useCallback((card: Card) => {
+    const md = cardToMarkdown(card, dims);
+    copyText(md).then((ok) => {
+      if (ok) toast.success(tr("已复制卡片 Markdown 摘要：", "Copied Markdown summary: ") + card.id);
+      else toast.error(tr("复制失败，请手动复制", "Copy failed"));
+    });
+  }, [dims]);
 
   const onToggle = useCallback((id: string) => {
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -1157,6 +1248,125 @@ export default function App() {
     ? state.window_start_cst + tr(" 至 ", " to ") + state.window_end_cst + tr("（北京时间）", " (UTC+8)")
     : tr("尚未记录扫描窗口", "No scan yet");
 
+  const reviewStats = useMemo(() => {
+    const active: Card[] = [];
+    const positive: Card[] = [];
+    const skipped: Card[] = [];
+    const tracked: Card[] = [];
+    let wonCount = 0;
+    const skipReasons = new Map<string, number>();
+
+    for (const c of cards) {
+      const st = statusOf(c);
+      if (st === "采用" || st === "深入") {
+        active.push(c);
+        positive.push(c);
+      } else if (st === "跳过") {
+        skipped.push(c);
+      }
+      if (c.outcome) {
+        tracked.push(c);
+        if (c.outcome.stage === "已成交") wonCount += 1;
+      }
+    }
+    active.sort((a, b) => (statusOf(a) === "采用" ? 0 : 1) - (statusOf(b) === "采用" ? 0 : 1) || b.score - a.score);
+    const stageOrder: Record<string, number> = { 已成交: 0, 验证中: 1, 暂停: 2, 已放弃: 3 };
+    tracked.sort((a, b) => (stageOrder[a.outcome?.stage || ""] ?? 9) - (stageOrder[b.outcome?.stage || ""] ?? 9) || b.score - a.score);
+
+    const savedLog: FeedbackEntry[] = Array.isArray(state.feedback_log) ? state.feedback_log : [];
+    for (const entry of savedLog) {
+      if (entry.action === "跳过") {
+        const key = (entry.reason || "").trim() || tr("未填写", "No reason given");
+        skipReasons.set(key, (skipReasons.get(key) || 0) + 1);
+      }
+    }
+    for (const c of cards) {
+      const m = marks[c.id];
+      if (m && m.original === c.status && m.source === c.source_url && m.status === "跳过" && m.status !== c.status) {
+        const key = (m.reason || "").trim() || tr("未填写", "No reason given");
+        skipReasons.set(key, (skipReasons.get(key) || 0) + 1);
+      }
+    }
+    const topSkipReasons = Array.from(skipReasons.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5);
+
+    const posAvg = positive.length ? positive.reduce((s, c) => s + c.score, 0) / positive.length : null;
+    const skipAvg = skipped.length ? skipped.reduce((s, c) => s + c.score, 0) / skipped.length : null;
+
+    let bestDim: { name: string; max: number; posMean: number; skipMean: number } | null = null;
+    if (positive.length && skipped.length) {
+      let bestGap = 0.08;
+      for (const d of dims) {
+        if (!d.max) continue;
+        const pVals = positive.map((c) => c.score_breakdown?.[d.name]).filter((v): v is number => typeof v === "number");
+        const sVals = skipped.map((c) => c.score_breakdown?.[d.name]).filter((v): v is number => typeof v === "number");
+        if (pVals.length && sVals.length) {
+          const pm = pVals.reduce((a, b) => a + b, 0) / pVals.length;
+          const sm = sVals.reduce((a, b) => a + b, 0) / sVals.length;
+          const gap = (pm - sm) / d.max;
+          if (gap >= bestGap) {
+            bestGap = gap;
+            bestDim = { name: d.name, max: d.max, posMean: pm, skipMean: sm };
+          }
+        }
+      }
+    }
+
+    const totalHours = tracked.reduce((s, c) => s + Number(c.outcome?.hours || 0), 0);
+    const byCur = new Map<string, { cost: number; rev: number }>();
+    for (const c of tracked) {
+      const cur = (c.outcome?.currency || "CNY").toUpperCase();
+      const acc = byCur.get(cur) || { cost: 0, rev: 0 };
+      acc.cost += Number(c.outcome?.cost || 0);
+      acc.rev += Number(c.outcome?.revenue || 0);
+      byCur.set(cur, acc);
+    }
+
+    return {
+      active,
+      positive,
+      skipped,
+      tracked,
+      wonCount,
+      topSkipReasons,
+      posAvg,
+      skipAvg,
+      bestDim,
+      totalHours,
+      currencies: Array.from(byCur.entries()).sort((a, b) => a[0].localeCompare(b[0])),
+    };
+  }, [cards, statusOf, state.feedback_log, marks, dims]);
+
+  const copyReviewMarkdown = useCallback(() => {
+    const lines = [
+      `## ${tr("信息差雷达 · 机会库复盘", "Info Gap Radar · Portfolio Review")}`,
+      `- ${tr("累计机会", "Total cards")}: ${cards.length} · ${tr("待跟进", "Active")}: ${reviewStats.active.length} · ${tr("已成交", "Won")}: ${reviewStats.wonCount} · ${tr("已跳过", "Skipped")}: ${reviewStats.skipped.length}`,
+    ];
+    if (reviewStats.posAvg !== null && reviewStats.skipAvg !== null) {
+      lines.push(
+        `- ${tr("评分校准", "Score calibration")}: ${tr("深入/采用均分", "Explore/Adopt avg")} ${reviewStats.posAvg.toFixed(1)} vs ${tr("跳过均分", "Skip avg")} ${reviewStats.skipAvg.toFixed(1)}`,
+      );
+    }
+    if (reviewStats.bestDim) {
+      const b = reviewStats.bestDim;
+      lines.push(
+        `- ${tr("偏好信号", "Preference signal")}: ${labelFor(b.name)} (${b.posMean.toFixed(1)}/${b.max} vs ${b.skipMean.toFixed(1)}/${b.max})`,
+      );
+    }
+    for (const [cur, { cost, rev }] of reviewStats.currencies) {
+      const net = rev - cost;
+      lines.push(
+        `- ${tr("实战收益", "ROI")} (${cur}): ${reviewStats.totalHours.toFixed(1)}h · ${tr("成本", "cost")} ${fmtMoney(cost, cur)} · ${tr("收入", "rev")} ${fmtMoney(rev, cur)} · ${tr("净收益", "net")} ${fmtMoney(net, cur)}`,
+      );
+    }
+    for (const [r, n] of reviewStats.topSkipReasons) {
+      lines.push(`- ${tr("跳过原因", "Skip reason")}: ${r} (${n})`);
+    }
+    copyText(lines.join("\n")).then((ok) => {
+      if (ok) toast.success(tr("已复制复盘摘要", "Review summary copied"));
+      else toast.error(tr("复制失败", "Copy failed"));
+    });
+  }, [cards.length, reviewStats]);
+
   const allExpanded = visible.length > 0 && visible.every((c) => expanded[c.id]);
 
   useEffect(() => {
@@ -1291,7 +1501,13 @@ export default function App() {
               ]}
             />
             <button type="button" className="icon-btn" onClick={() => setRubricOpen(true)}>
-              {tr("评分标准", "Scoring")} {policy.version || "v1"}
+              {tr("评分标准", "Scoring")}<span className="hide-xs"> {policy.version || "v1"}</span>
+            </button>
+            <button type="button" className="icon-btn review-btn" onClick={() => setReviewOpen(true)} data-open-review>
+              {tr("复盘", "Review")}
+              {(reviewStats.active.length > 0 || reviewStats.tracked.length > 0) && (
+                <span className="review-dot" aria-hidden="true" />
+              )}
             </button>
             <button
               type="button"
@@ -1488,6 +1704,7 @@ export default function App() {
                   onStatus={onStatus}
                   onReason={onReason}
                   onCopy={onCopy}
+                  onCopySummary={onCopySummary}
                   onToggle={onToggle}
                 />
               );
@@ -1502,6 +1719,7 @@ export default function App() {
                 highlight={highlight}
                 onStatus={onStatus}
                 onCopy={onCopy}
+                onCopySummary={onCopySummary}
                 onToggle={onToggle}
               />
             )}
@@ -1517,6 +1735,159 @@ export default function App() {
             {tr("清除", "Clear")}
           </button>
         </div>
+      )}
+
+      {reviewOpen && (
+        <Modal title={tr("个人机会库 · 复盘与收益", "Opportunity Library · Review & ROI")} onClose={() => setReviewOpen(false)}>
+          <div className="rev-kpis">
+            <div className="rev-kpi">
+              <b>{cards.length}</b>
+              <span>{tr("累计机会", "Total")}</span>
+            </div>
+            <div className="rev-kpi hi">
+              <b>{reviewStats.active.length}</b>
+              <span>{tr("待跟进", "Active")}</span>
+            </div>
+            <div className="rev-kpi won">
+              <b>{reviewStats.wonCount}</b>
+              <span>{tr("已成交", "Won")}</span>
+            </div>
+            <div className="rev-kpi">
+              <b>{reviewStats.skipped.length}</b>
+              <span>{tr("已跳过", "Skipped")}</span>
+            </div>
+          </div>
+
+          {reviewStats.posAvg !== null && reviewStats.skipAvg !== null && (
+            <div className="rev-callout">
+              <div>
+                <b>{tr("评分校准：", "Score calibration: ")}</b>
+                {tr("深入/采用均分 ", "Explore/Adopt avg ")}<b>{reviewStats.posAvg.toFixed(1)}</b>
+                {" vs "}
+                {tr("跳过均分 ", "Skip avg ")}<b>{reviewStats.skipAvg.toFixed(1)}</b>
+              </div>
+              {reviewStats.bestDim && (
+                <div className="muted">
+                  {tr("偏好信号：你更看重「", "Preference signal: you favor \"")}
+                  {labelFor(reviewStats.bestDim.name)}
+                  {tr("」（", "\" (")}
+                  {reviewStats.bestDim.posMean.toFixed(1)}/{reviewStats.bestDim.max} vs {reviewStats.bestDim.skipMean.toFixed(1)}/{reviewStats.bestDim.max}
+                  {tr("）", ")")}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="rev-section">
+            <h3>{tr("实战投入与真实收益", "Execution & Real ROI")}</h3>
+            {reviewStats.tracked.length > 0 ? (
+              <>
+                <div className="rev-roi-totals">
+                  {reviewStats.currencies.map(([cur, { cost, rev }]) => {
+                    const net = rev - cost;
+                    const hourly = reviewStats.currencies.length === 1 && reviewStats.totalHours > 0 && rev > 0
+                      ? fmtMoney(net / reviewStats.totalHours, cur) + tr("/小时", "/h")
+                      : "";
+                    return (
+                      <div key={cur} className="rev-roi-line">
+                        <span>{reviewStats.totalHours.toFixed(1)}h</span>
+                        <span>{tr("成本", "Cost")} {fmtMoney(cost, cur)}</span>
+                        <span>{tr("收入", "Revenue")} {fmtMoney(rev, cur)}</span>
+                        <span className={net >= 0 ? "outcome-net pos" : "outcome-net neg"}>
+                          {tr("净收益", "Net")} {net > 0 ? "+" : ""}{fmtMoney(net, cur)}
+                          {hourly ? ` (${hourly})` : ""}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <ul className="rev-list">
+                  {reviewStats.tracked.map((c) => {
+                    const o = c.outcome!;
+                    const cur = o.currency || "CNY";
+                    return (
+                      <li key={"out-" + c.id}>
+                        <button
+                          type="button"
+                          className="rev-jump"
+                          onClick={() => {
+                            setReviewOpen(false);
+                            setView("card");
+                            jumpTo(c.id);
+                          }}
+                        >
+                          <span className={"rev-tag " + outcomeTone(o.stage)}>{labelFor(o.stage)}</span>
+                          <span className="cid">{c.id}</span>
+                          <span className="rev-title">{c.title}</span>
+                          <span className="rev-meta">
+                            {Number(o.hours || 0).toFixed(1)}h · {fmtMoney(Number(o.revenue || 0), cur)}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            ) : (
+              <p className="muted rev-hint">
+                {tr(
+                  "尚未记录实战进展。开始验证某张卡片后，运行：",
+                  "No execution results logged yet. Track time, cost and revenue with:",
+                )}{" "}
+                <code>python radar_cli.py outcome --card {cards[0]?.id || "IG-001"} --stage {tr("验证中", "testing")} --hours 2</code>
+              </p>
+            )}
+          </div>
+
+          {reviewStats.active.length > 0 && (
+            <div className="rev-section">
+              <h3>{tr("待跟进机会", "Active pipeline")} ({reviewStats.active.length})</h3>
+              <ul className="rev-list">
+                {reviewStats.active.slice(0, 8).map((c) => (
+                  <li key={"act-" + c.id}>
+                    <button
+                      type="button"
+                      className="rev-jump"
+                      onClick={() => {
+                        setReviewOpen(false);
+                        setView("card");
+                        jumpTo(c.id);
+                      }}
+                    >
+                      <span className="rev-tag hi">{labelFor(statusOf(c))}</span>
+                      <span className="cid">{c.id}</span>
+                      <span className="rev-title">{c.title}</span>
+                      <span className="rev-meta">{c.score}{tr(" 分", " pts")}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {reviewStats.topSkipReasons.length > 0 && (
+            <div className="rev-section">
+              <h3>{tr("高频跳过原因", "Top skip reasons")}</h3>
+              <ul className="rev-reasons">
+                {reviewStats.topSkipReasons.map(([r, n]) => (
+                  <li key={r}>
+                    <span>{r}</span>
+                    <b>{n}{tr(" 次", "×")}</b>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="modal-actions rev-foot">
+            <button type="button" className="btn primary" onClick={copyReviewMarkdown} data-copy-review>
+              {tr("复制复盘摘要", "Copy review summary")}
+            </button>
+            <button type="button" className="btn" onClick={() => setReviewOpen(false)}>
+              {tr("关闭", "Close")}
+            </button>
+          </div>
+        </Modal>
       )}
 
       {rubricOpen && (
@@ -1614,6 +1985,9 @@ export default function App() {
               }}
             >
               {tr("切换", "Switch to ")}{theme === "dark" ? tr("浅色", "light") : tr("深色", "dark")}{tr("模式", " mode")}
+            </Command.Item>
+            <Command.Item value="打开复盘与收益统计 review roi portfolio" onSelect={() => { setReviewOpen(true); setPaletteOpen(false); }}>
+              {tr("查看复盘与收益统计", "Open Review & ROI")}
             </Command.Item>
             <Command.Item value="打开评分标准 rubric" onSelect={() => { setRubricOpen(true); setPaletteOpen(false); }}>
               {tr("查看评分标准", "Scoring")} {policy.version || "v1"}

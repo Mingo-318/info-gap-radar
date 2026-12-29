@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""info-gap-radar CLI: init / validate / render / demo / brief / feedback / review.
+"""info-gap-radar CLI: init / fetch / validate / render / demo / brief / feedback / outcome / review.
 
 Zero third-party dependencies: Python 3.8+ standard library only.
 
   python3 radar_cli.py init     [--dir ./workspace] [--blank] [--force]
+  python3 radar_cli.py fetch    [--dir ./workspace] [--sources hn,github,ph,rss] [--hours 72]
   python3 radar_cli.py validate [--dir ./workspace] [--strict]
   python3 radar_cli.py render   [--dir ./workspace] [--out radar.html] [--skip-validate] [--strict]
+  python3 radar_cli.py outcome  --card IG-001 --stage 已成交 [--hours 4] [--cost 0] [--revenue 800]
   python3 radar_cli.py demo     [--out radar-demo.html]
 """
 from __future__ import annotations
@@ -19,11 +21,15 @@ import shutil
 import stat
 import sys
 import tempfile
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
-from html import escape
+from email.utils import parsedate_to_datetime
+from html import escape, unescape
 from pathlib import Path
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse
 
 KIT = Path(__file__).resolve().parent
 EXAMPLES = KIT / "examples"
@@ -42,6 +48,25 @@ TIERS = ("优先提案", "讨论候选", "不建卡")
 VERIFICATION = ("已核实", "部分未核实", "未核实")
 STATUSES = ("未确认", "深入", "采用", "保留", "跳过")
 FEEDBACK_ACTIONS = ("深入", "采用", "保留", "跳过")
+OUTCOME_STAGES = ("验证中", "已成交", "暂停", "已放弃")
+OUTCOME_ALIASES = {
+    "testing": "验证中",
+    "validating": "验证中",
+    "in_progress": "验证中",
+    "won": "已成交",
+    "closed": "已成交",
+    "paid": "已成交",
+    "paused": "暂停",
+    "hold": "暂停",
+    "dropped": "已放弃",
+    "abandoned": "已放弃",
+    "failed": "已放弃",
+}
+FETCH_SOURCES = ("hn", "github", "ph", "rss")
+MAX_FETCH_BYTES = 2 * 1024 * 1024
+USER_AGENT = "info-gap-radar/2.0 (+https://github.com/Mingo-318/info-gap-radar)"
+TAG_RE = re.compile(r"<[^>]+>")
+CST_TZ = timezone(timedelta(hours=8))
 
 CARD_REQUIRED_TEXT = (
     "id", "title", "tier", "score_reason", "opportunity", "info_gap", "first_step",
@@ -79,7 +104,28 @@ EN_LABELS = {
     "采用": "Adopt",
     "保留": "Save",
     "跳过": "Skip",
+    "验证中": "Testing",
+    "已成交": "Won",
+    "暂停": "Paused",
+    "已放弃": "Dropped",
+    "变现路径清晰度": "Revenue path",
+    "与现有能力匹配度": "Fit with your skills",
+    "信息差新鲜度与窗口期": "Timing and novelty",
+    "启动与验证难度（兼职友好）": "Ease of testing",
+    "合规与持续性": "Compliance and durability",
 }
+
+
+def fmt_money(amount: float, currency: str = "CNY") -> str:
+    cur = (currency or "CNY").upper()
+    sign = "-" if amount < 0 else ""
+    val = abs(amount)
+    num = f"{val:,.0f}" if abs(val - round(val)) < 1e-6 else f"{val:,.2f}"
+    if cur == "CNY":
+        return f"{sign}¥{num}"
+    if cur == "USD":
+        return f"{sign}${num}"
+    return f"{sign}{cur} {num}"
 
 
 def is_valid_iso_date(v: str) -> bool:
@@ -249,6 +295,15 @@ def validate_policy(policy, rep: Report) -> dict:
     sq = policy.get("search_queries")
     if sq is not None and not isinstance(sq, list):
         rep.err("policy.json", "search_queries 必须是数组")
+    feeds = policy.get("feeds")
+    if feeds is not None:
+        if not isinstance(feeds, list):
+            rep.err("policy.json", "feeds 必须是 URL 字符串数组")
+        else:
+            for i, u in enumerate(feeds):
+                problem = check_url(u)
+                if problem:
+                    rep.err(f"policy.json feeds[{i}]", f"URL 格式错误（{u!r}）：{problem}")
     return dims
 
 
@@ -390,6 +445,26 @@ def validate_cards(cards_raw, dims: dict, policy, rep: Report) -> set:
             rep.err(label, f"has_actionable_steps=false（没有具体可执行步骤），总分应封顶 59 且不建卡，当前 score={score}")
         if c.get("red_line_hit") is True:
             rep.err(label, "red_line_hit=true：触碰合规红线的机会应直接剔除")
+        outcome = c.get("outcome")
+        if outcome is not None:
+            if not isinstance(outcome, dict):
+                rep.err(label, "outcome 必须是对象")
+            else:
+                stage = outcome.get("stage")
+                if stage not in OUTCOME_STAGES:
+                    rep.err(label, f"outcome.stage 必须是 {' / '.join(OUTCOME_STAGES)} 之一，当前为 {stage!r}")
+                for num_field in ("hours", "cost", "revenue"):
+                    if num_field in outcome and outcome[num_field] is not None:
+                        val = outcome[num_field]
+                        if not is_number(val) or val < 0:
+                            rep.err(label, f"outcome.{num_field} 必须是非负数字，当前为 {val!r}")
+                if "currency" in outcome and outcome["currency"] is not None and not is_text(outcome["currency"]):
+                    rep.err(label, "outcome.currency 必须是非空字符串")
+                if "note" in outcome and outcome["note"] is not None and not isinstance(outcome["note"], str):
+                    rep.err(label, "outcome.note 必须是字符串")
+                upd = outcome.get("updated_at")
+                if is_text(upd) and not is_valid_iso_date(upd):
+                    rep.warn(label, f"outcome.updated_at 建议使用有效日期 YYYY-MM-DD，当前为 {upd}")
 
     if isinstance(daily_limit, int) and not isinstance(daily_limit, bool):
         by_date: dict = {}
@@ -726,15 +801,38 @@ def cmd_report(args) -> int:
                 print(f"- {lbl(action)}: {n} ({n / len(recent):.1%})")
             else:
                 print(f"- {action} {n} 次（{n / len(recent):.1%}）")
-        pos_scores = [card_map[f["card_id"]]["score"] for f in recent if f["action"] in ("深入", "采用") and f["card_id"] in card_map]
-        skip_scores = [card_map[f["card_id"]]["score"] for f in recent if f["action"] == "跳过" and f["card_id"] in card_map]
-        if pos_scores and skip_scores:
-            pos_avg = sum(pos_scores) / len(pos_scores)
-            skip_avg = sum(skip_scores) / len(skip_scores)
+        pos_cards = [card_map[f["card_id"]] for f in recent if f["action"] in ("深入", "采用") and f["card_id"] in card_map]
+        skip_cards = [card_map[f["card_id"]] for f in recent if f["action"] == "跳过" and f["card_id"] in card_map]
+        if pos_cards and skip_cards:
+            pos_avg = sum(c["score"] for c in pos_cards) / len(pos_cards)
+            skip_avg = sum(c["score"] for c in skip_cards) / len(skip_cards)
             if en:
                 print(f"- Score calibration: Explore/Adopt avg {pos_avg:.1f} vs Skip avg {skip_avg:.1f}")
             else:
                 print(f"- 评分校准：深入/采用均分 {pos_avg:.1f} vs 跳过均分 {skip_avg:.1f}")
+            dims_cfg = {
+                d["name"]: d["max"]
+                for d in ((s["policy"] or {}).get("rubric") or {}).get("dimensions") or []
+                if isinstance(d, dict) and is_text(d.get("name")) and is_number(d.get("max")) and d["max"] > 0
+            } or dict(DEFAULT_DIMENSIONS)
+            best_dim = None
+            best_gap = 0.08
+            for dim_name, dim_max in dims_cfg.items():
+                p_vals = [c["score_breakdown"][dim_name] for c in pos_cards if isinstance(c.get("score_breakdown"), dict) and is_number(c["score_breakdown"].get(dim_name))]
+                s_vals = [c["score_breakdown"][dim_name] for c in skip_cards if isinstance(c.get("score_breakdown"), dict) and is_number(c["score_breakdown"].get(dim_name))]
+                if p_vals and s_vals:
+                    p_mean = sum(p_vals) / len(p_vals)
+                    s_mean = sum(s_vals) / len(s_vals)
+                    gap = (p_mean - s_mean) / dim_max
+                    if gap >= best_gap:
+                        best_gap = gap
+                        best_dim = (dim_name, dim_max, p_mean, s_mean)
+            if best_dim:
+                dname, dmax, p_mean, s_mean = best_dim
+                if en:
+                    print(f'- Preference signal: you favor "{lbl(dname)}" (Explore/Adopt avg {p_mean:.1f}/{dmax} vs Skip {s_mean:.1f}/{dmax})')
+                else:
+                    print(f"- 偏好信号：你更看重「{dname}」（深入/采用均分 {p_mean:.1f}/{dmax} vs 跳过 {s_mean:.1f}/{dmax}）")
         reasons = Counter(
             str(f.get("reason") or ("No reason given" if en else "未填写"))
             for f in recent
@@ -745,6 +843,48 @@ def cmd_report(args) -> int:
                 print(f"- Skip reason: {reason} ({n})")
             else:
                 print(f"- 跳过原因：{reason}（{n} 次）")
+    tracked = [c for c in cards if isinstance(c.get("outcome"), dict)]
+    if tracked:
+        stage_order = {st: idx for idx, st in enumerate(("已成交", "验证中", "暂停", "已放弃"))}
+        tracked.sort(key=lambda c: (stage_order.get(c["outcome"].get("stage", ""), 9), -c["score"], c["id"]))
+        stage_counts = Counter(c["outcome"].get("stage", "") for c in tracked)
+        total_hours = sum(float(c["outcome"].get("hours") or 0) for c in tracked)
+        by_cur: dict[str, list[float]] = {}
+        for c in tracked:
+            o = c["outcome"]
+            cur = str(o.get("currency") or "CNY").upper()
+            cost_v = float(o.get("cost") or 0)
+            rev_v = float(o.get("revenue") or 0)
+            acc = by_cur.setdefault(cur, [0.0, 0.0])
+            acc[0] += cost_v
+            acc[1] += rev_v
+        if en:
+            print(f"\n### Real-world execution & ROI ({len(tracked)} tracked)")
+            summary_stages = " · ".join(f"{lbl(st)} {stage_counts[st]}" for st in ("验证中", "已成交", "暂停", "已放弃") if stage_counts[st])
+            print(f"- Stages: {summary_stages}")
+            for cur, (tot_cost, tot_rev) in sorted(by_cur.items()):
+                net = tot_rev - tot_cost
+                hourly = f" (~{fmt_money(net / total_hours, cur)}/h)" if len(by_cur) == 1 and total_hours > 0 and tot_rev > 0 else ""
+                print(f"- Totals ({cur}): {total_hours:.1f}h · cost {fmt_money(tot_cost, cur)} · revenue {fmt_money(tot_rev, cur)} · net {fmt_money(net, cur)}{hourly}")
+            for c in tracked[:10]:
+                o = c["outcome"]
+                cur = str(o.get("currency") or "CNY").upper()
+                note_part = f' — {o["note"]}' if o.get("note") else ""
+                print(f'- [{lbl(o["stage"])}] {c["id"]} ({c["score"]} pts) · {float(o.get("hours") or 0):.1f}h · cost {fmt_money(float(o.get("cost") or 0), cur)} · rev {fmt_money(float(o.get("revenue") or 0), cur)}{note_part}')
+        else:
+            print(f"\n### 实战投入与真实收益（{len(tracked)} 个追踪机会）")
+            summary_stages = " · ".join(f"{st} {stage_counts[st]}" for st in ("验证中", "已成交", "暂停", "已放弃") if stage_counts[st])
+            print(f"- 进展：{summary_stages}")
+            for cur, (tot_cost, tot_rev) in sorted(by_cur.items()):
+                net = tot_rev - tot_cost
+                hourly = f"（约 {fmt_money(net / total_hours, cur)}/小时）" if len(by_cur) == 1 and total_hours > 0 and tot_rev > 0 else ""
+                prefix = f"累计（{cur}）" if len(by_cur) > 1 else "累计"
+                print(f"- {prefix}：投入 {total_hours:.1f} 小时 · 成本 {fmt_money(tot_cost, cur)} · 实际收入 {fmt_money(tot_rev, cur)} · 净收益 {fmt_money(net, cur)}{hourly}")
+            for c in tracked[:10]:
+                o = c["outcome"]
+                cur = str(o.get("currency") or "CNY").upper()
+                note_part = f' — {o["note"]}' if o.get("note") else ""
+                print(f'- [{o["stage"]}] {c["id"]}（{c["score"]} 分）· {float(o.get("hours") or 0):.1f}h · 成本 {fmt_money(float(o.get("cost") or 0), cur)} · 收入 {fmt_money(float(o.get("revenue") or 0), cur)}{note_part}')
     if active:
         if en:
             print(f"\n### Active pipeline ({len(active)})")
@@ -758,16 +898,465 @@ def cmd_report(args) -> int:
 
 
 def replace_json(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     f = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
     tmp = Path(f.name)
     try:
         with f:
             f.write(content)
         if os.name == "posix":
-            os.chmod(tmp, stat.S_IMODE(path.stat().st_mode))
+            if path.exists():
+                mode = stat.S_IMODE(path.stat().st_mode)
+            else:
+                current_umask = os.umask(0o077)
+                try:
+                    mode = 0o666 & ~current_umask
+                finally:
+                    os.umask(current_umask)
+            os.chmod(tmp, mode)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def cmd_outcome(args) -> int:
+    d = Path(args.dir).expanduser().resolve()
+    rep, s = validate_dir(d)
+    if rep.errors:
+        print_report(rep, d)
+        return 1
+    cards = {c["id"]: c for c in s["cards_data"]}
+    if args.card not in cards:
+        print(f"找不到卡片编号：{args.card}", file=sys.stderr)
+        return 1
+    raw_stage = (args.stage or "").strip()
+    stage = OUTCOME_ALIASES.get(raw_stage.lower(), raw_stage)
+    if stage not in OUTCOME_STAGES:
+        print(f"阶段无效：{args.stage!r}，应为 {' / '.join(OUTCOME_STAGES)}（或 testing / won / paused / dropped）", file=sys.stderr)
+        return 1
+    for flag, val in (("--hours", args.hours), ("--cost", args.cost), ("--revenue", args.revenue)):
+        if val is not None and (not math.isfinite(val) or val < 0):
+            print(f"{flag} 必须是非负数字", file=sys.stderr)
+            return 1
+    card = cards[args.card]
+    prev = card.get("outcome") if isinstance(card.get("outcome"), dict) else {}
+    currency = (args.currency or prev.get("currency") or "CNY").strip().upper()
+    if not currency:
+        print("--currency 不能为空", file=sys.stderr)
+        return 1
+    outcome = {
+        "stage": stage,
+        "hours": float(args.hours) if args.hours is not None else float(prev.get("hours") or 0),
+        "cost": float(args.cost) if args.cost is not None else float(prev.get("cost") or 0),
+        "revenue": float(args.revenue) if args.revenue is not None else float(prev.get("revenue") or 0),
+        "currency": currency,
+        "note": args.note.strip() if args.note is not None else str(prev.get("note") or ""),
+        "updated_at": today_cst().isoformat(),
+    }
+    card["outcome"] = outcome
+    state = s["state"]
+    state_changed = False
+    if stage in ("验证中", "已成交") and card.get("status") == "未确认":
+        card["status"] = "采用"
+        if state.get("feedback_log") is None:
+            state["feedback_log"] = []
+        state["feedback_log"].append(dict(
+            date=today_cst().isoformat(),
+            card_id=args.card,
+            action="采用",
+            reason=outcome["note"] or f"进入实战：{stage}",
+        ))
+        state_changed = True
+    try:
+        cp = (d / "cards.json").resolve()
+        cards_bytes = (json.dumps(s["cards_raw"], ensure_ascii=False, indent=2) + "\n").encode()
+        if state_changed:
+            sp = (d / "state.json").resolve()
+            original = cp.read_bytes()
+            state_bytes = (json.dumps(state, ensure_ascii=False, indent=2) + "\n").encode()
+            replace_json(cp, cards_bytes)
+            try:
+                replace_json(sp, state_bytes)
+            except OSError:
+                replace_json(cp, original)
+                raise
+        else:
+            replace_json(cp, cards_bytes)
+    except OSError as exc:
+        print(f"保存实战结果失败：{exc}", file=sys.stderr)
+        return 1
+    sync_note = "（状态已自动同步为：采用）" if state_changed else ""
+    print(
+        f'已记录 {args.card} 实战进展：[{stage}] {outcome["hours"]:.1f}h · '
+        f'成本 {fmt_money(outcome["cost"], currency)} · 收入 {fmt_money(outcome["revenue"], currency)}{sync_note}，'
+        "运行 render 刷新看板"
+    )
+    return 0
+
+
+# ---------------------------------------------------------------- fetch
+
+def strip_html(raw: str, max_len: int = 260) -> str:
+    text = TAG_RE.sub(" ", unescape(raw or ""))
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > max_len:
+        return text[: max_len - 1].rstrip() + "…"
+    return text
+
+
+def parse_iso_datetime(text: str) -> datetime | None:
+    s = (text or "").strip()
+    if not s:
+        return None
+    if s.endswith(("Z", "z")):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        try:
+            dt = parsedate_to_datetime(text)
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            return None
+
+
+def to_cst_str(dt: datetime | None) -> str:
+    if dt is None:
+        return ""
+    return dt.astimezone(CST_TZ).strftime("%Y-%m-%d %H:%M")
+
+
+def fetch_url(url: str, timeout: int = 15, extra_headers: dict | None = None) -> bytes:
+    problem = check_url(url)
+    if problem:
+        raise ValueError(f"无效 URL（{url}）：{problem}")
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json, application/atom+xml, application/rss+xml, text/xml;q=0.9, */*;q=0.5"}
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read(MAX_FETCH_BYTES + 1)
+        if len(data) > MAX_FETCH_BYTES:
+            raise ValueError(f"响应体积超过上限（{MAX_FETCH_BYTES // 1024} KB）")
+        return data
+
+
+def parse_feed_xml(xml_text: str, source_name: str, cutoff_utc: datetime) -> list[dict]:
+    root = ET.fromstring(xml_text)
+    items: list[dict] = []
+    local = lambda tag: tag.rsplit("}", 1)[-1].lower()
+    root_name = local(root.tag)
+
+    if root_name == "feed":
+        for entry in root:
+            if local(entry.tag) != "entry":
+                continue
+            eid = title = url = author = pub = summary = ""
+            for child in entry:
+                cname = local(child.tag)
+                if cname == "id" and child.text:
+                    eid = child.text.strip()
+                elif cname == "title" and child.text:
+                    title = strip_html(child.text, 180)
+                elif cname == "link":
+                    href = (child.attrib.get("href") or "").strip()
+                    rel = (child.attrib.get("rel") or "alternate").lower()
+                    if href and (not url or rel == "alternate"):
+                        url = href
+                elif cname == "author":
+                    for sub in child:
+                        if local(sub.tag) == "name" and sub.text:
+                            author = sub.text.strip()
+                elif cname in ("published", "updated") and child.text and not pub:
+                    pub = child.text.strip()
+                elif cname in ("summary", "content") and child.text and not summary:
+                    summary = strip_html(child.text)
+            dt = parse_iso_datetime(pub)
+            if dt and dt < cutoff_utc:
+                continue
+            if not title or check_url(url):
+                continue
+            items.append({
+                "source_id": f"{source_name}:{eid or url}",
+                "source": source_name,
+                "title": title,
+                "url": url,
+                "author": author or source_name,
+                "published_cst": to_cst_str(dt),
+                "metrics": "",
+                "snippet": summary,
+            })
+        return items
+
+    for item in root.iter():
+        if local(item.tag) != "item":
+            continue
+        guid = title = url = author = pub = summary = ""
+        for child in item:
+            cname = local(child.tag)
+            if cname == "guid" and child.text:
+                guid = child.text.strip()
+            elif cname == "title" and child.text:
+                title = strip_html(child.text, 180)
+            elif cname == "link" and child.text:
+                url = child.text.strip()
+            elif cname in ("author", "creator") and child.text and not author:
+                author = child.text.strip()
+            elif cname in ("pubdate", "date", "published") and child.text and not pub:
+                pub = child.text.strip()
+            elif cname in ("description", "encoded", "summary") and child.text and not summary:
+                summary = strip_html(child.text)
+        dt = parse_iso_datetime(pub)
+        if dt and dt < cutoff_utc:
+            continue
+        if not title or check_url(url):
+            continue
+        items.append({
+            "source_id": f"{source_name}:{guid or url}",
+            "source": source_name,
+            "title": title,
+            "url": url,
+            "author": author or source_name,
+            "published_cst": to_cst_str(dt),
+            "metrics": "",
+            "snippet": summary,
+        })
+    return items
+
+
+def fetch_hn(cutoff_utc: datetime, query: str, limit: int, timeout: int) -> list[dict]:
+    params = {
+        "tags": "(show_hn,ask_hn)",
+        "numericFilters": f"created_at_i>{int(cutoff_utc.timestamp())}",
+        "hitsPerPage": str(max(1, min(limit, 50))),
+    }
+    if query:
+        params["query"] = query
+    url = "https://hn.algolia.com/api/v1/search?" + urlencode(params)
+    payload = json.loads(fetch_url(url, timeout=timeout).decode("utf-8", errors="replace"))
+    out: list[dict] = []
+    for hit in payload.get("hits") or []:
+        oid = str(hit.get("objectID") or "").strip()
+        title = (hit.get("title") or "").strip()
+        if not oid or not title:
+            continue
+        discussion = f"https://news.ycombinator.com/item?id={oid}"
+        raw_url = (hit.get("url") or "").strip()
+        item_url = raw_url if not check_url(raw_url) else discussion
+        ts = hit.get("created_at_i")
+        dt = datetime.fromtimestamp(ts, tz=timezone.utc) if isinstance(ts, (int, float)) else parse_iso_datetime(hit.get("created_at") or "")
+        pts = hit.get("points") or 0
+        comments = hit.get("num_comments") or 0
+        out.append({
+            "source_id": f"hn:{oid}",
+            "source": "hn",
+            "title": title,
+            "url": item_url,
+            "discussion_url": discussion,
+            "author": str(hit.get("author") or "HN"),
+            "published_cst": to_cst_str(dt),
+            "metrics": f"{pts} pts · {comments} comments",
+            "snippet": strip_html(hit.get("story_text") or ""),
+        })
+    return out
+
+
+def fetch_github(cutoff_utc: datetime, query: str, limit: int, timeout: int) -> list[dict]:
+    since = cutoff_utc.strftime("%Y-%m-%d")
+    q_parts = [f"created:>={since}", "stars:>=10"]
+    if query:
+        q_parts.insert(0, query)
+    params = {"q": " ".join(q_parts), "sort": "stars", "order": "desc", "per_page": str(max(1, min(limit, 30)))}
+    url = "https://api.github.com/search/repositories?" + urlencode(params)
+    extra = {"Accept": "application/vnd.github+json"}
+    token = os.environ.get("GITHUB_TOKEN") or ""
+    if token.strip():
+        extra["Authorization"] = f"Bearer {token.strip()}"
+    payload = json.loads(fetch_url(url, timeout=timeout, extra_headers=extra).decode("utf-8", errors="replace"))
+    out: list[dict] = []
+    for repo in payload.get("items") or []:
+        rid = repo.get("id")
+        full_name = (repo.get("full_name") or "").strip()
+        html_url = (repo.get("html_url") or "").strip()
+        if not rid or not full_name or check_url(html_url):
+            continue
+        dt = parse_iso_datetime(repo.get("created_at") or "")
+        stars = repo.get("stargazers_count") or 0
+        forks = repo.get("forks_count") or 0
+        lang = f" · {repo['language']}" if repo.get("language") else ""
+        owner = (repo.get("owner") or {}).get("login") or full_name.split("/")[0]
+        out.append({
+            "source_id": f"gh:{rid}",
+            "source": "github",
+            "title": full_name,
+            "url": html_url,
+            "author": str(owner),
+            "published_cst": to_cst_str(dt),
+            "metrics": f"{stars} stars · {forks} forks{lang}",
+            "snippet": strip_html(repo.get("description") or ""),
+        })
+    return out
+
+
+def fetch_producthunt(cutoff_utc: datetime, limit: int, timeout: int) -> list[dict]:
+    xml_text = fetch_url("https://www.producthunt.com/feed", timeout=timeout).decode("utf-8", errors="replace")
+    return parse_feed_xml(xml_text, "producthunt", cutoff_utc)[:limit]
+
+
+def cmd_fetch(args) -> int:
+    if not 1 <= args.hours <= 720:
+        print("--hours 必须在 1 到 720 之间", file=sys.stderr)
+        return 1
+    if not 1 <= args.limit <= 100:
+        print("--limit 必须在 1 到 100 之间", file=sys.stderr)
+        return 1
+    raw_sources = [x.strip().lower() for x in args.sources.split(",") if x.strip()]
+    invalid = [x for x in raw_sources if x not in FETCH_SOURCES]
+    if not raw_sources or invalid:
+        print(f"未知来源：{', '.join(invalid or ['(空)'])}，可选：{', '.join(FETCH_SOURCES)}", file=sys.stderr)
+        return 1
+
+    d = Path(args.dir).expanduser().resolve()
+    seen_ids: set[str] = set()
+    existing_urls: set[tuple] = set()
+    policy_feeds: list[str] = []
+
+    if (d / "state.json").is_file():
+        rep = Report()
+        st = load_json(d / "state.json", rep)
+        if isinstance(st, dict):
+            for key in ("seen_ids", "seen_post_ids"):
+                for item in st.get(key) or []:
+                    seen_ids.add(str(item))
+    if (d / "cards.json").is_file():
+        rep = Report()
+        raw_cards = load_json(d / "cards.json", rep)
+        card_list = raw_cards.get("cards") if isinstance(raw_cards, dict) else raw_cards
+        if isinstance(card_list, list):
+            for c in card_list:
+                if isinstance(c, dict) and not check_url(c.get("source_url")):
+                    existing_urls.add(canonical_source_key(c["source_url"]))
+    if (d / "policy.json").is_file():
+        rep = Report()
+        pol = load_json(d / "policy.json", rep)
+        if isinstance(pol, dict) and isinstance(pol.get("feeds"), list):
+            policy_feeds = [u for u in pol["feeds"] if isinstance(u, str) and not check_url(u)]
+
+    feed_urls = list(dict.fromkeys(policy_feeds + (args.feed or [])))
+    for u in args.feed or []:
+        problem = check_url(u)
+        if problem:
+            print(f"--feed URL 格式错误（{u}）：{problem}", file=sys.stderr)
+            return 1
+
+    now_utc = datetime.now(timezone.utc)
+    cutoff_utc = now_utc - timedelta(hours=args.hours)
+    buckets: list[list[dict]] = []
+    sources_ok: list[str] = []
+    sources_failed: list[str] = []
+    per_source = max(5, min(args.limit, 25))
+
+    for src in raw_sources:
+        if src == "rss":
+            for idx, feed_url in enumerate(feed_urls):
+                host = urlparse(feed_url).netloc.lower() or f"rss-{idx + 1}"
+                try:
+                    xml_text = fetch_url(feed_url, timeout=args.timeout).decode("utf-8", errors="replace")
+                    buckets.append(parse_feed_xml(xml_text, f"rss:{host}", cutoff_utc)[:per_source])
+                    sources_ok.append(f"rss:{host}")
+                except (urllib.error.URLError, TimeoutError, OSError, ET.ParseError, ValueError) as exc:
+                    sources_failed.append(f"rss:{host}: {exc}")
+            continue
+        try:
+            if src == "hn":
+                buckets.append(fetch_hn(cutoff_utc, args.query, per_source, args.timeout))
+            elif src == "github":
+                buckets.append(fetch_github(cutoff_utc, args.query, per_source, args.timeout))
+            elif src == "ph":
+                buckets.append(fetch_producthunt(cutoff_utc, per_source, args.timeout))
+            sources_ok.append(src)
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ET.ParseError, ValueError) as exc:
+            sources_failed.append(f"{src}: {exc}")
+
+    # Filter out already-seen/existing items per bucket first, then round-robin
+    # across sources so a single noisy feed never starves other sources.
+    skipped_seen = 0
+    fresh_buckets: list[list[dict]] = []
+    for b in buckets:
+        fresh: list[dict] = []
+        for item in b:
+            sid = str(item.get("source_id") or "")
+            u_key = canonical_source_key(item["url"])
+            if (sid and sid in seen_ids) or u_key in existing_urls:
+                skipped_seen += 1
+                continue
+            fresh.append(item)
+        if fresh:
+            fresh_buckets.append(fresh)
+
+    cursors = [0] * len(fresh_buckets)
+    deduped: list[dict] = []
+    batch_urls: set[tuple] = set()
+    while len(deduped) < args.limit:
+        progressed = False
+        for i, b in enumerate(fresh_buckets):
+            while cursors[i] < len(b):
+                item = b[cursors[i]]
+                cursors[i] += 1
+                u_key = canonical_source_key(item["url"])
+                if u_key in batch_urls:
+                    skipped_seen += 1
+                    continue
+                batch_urls.add(u_key)
+                deduped.append(item)
+                progressed = True
+                break
+            if len(deduped) >= args.limit:
+                break
+        if not progressed:
+            break
+
+    out = Path(args.out).expanduser() if args.out else d / "candidates.json"
+    if not out.is_absolute():
+        out = Path.cwd() / out
+    result = {
+        "fetched_at_cst": to_cst_str(now_utc),
+        "window_hours": args.hours,
+        "query": args.query,
+        "sources_ok": sources_ok,
+        "sources_failed": sources_failed,
+        "skipped_seen": skipped_seen,
+        "candidates": deduped,
+    }
+    try:
+        replace_json(out, (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    except OSError as exc:
+        print(f"写入候选文件失败：{exc}", file=sys.stderr)
+        return 1
+
+    en = args.lang == "en"
+    for fail in sources_failed:
+        print(f"  [警告] 采集失败 {fail}" if not en else f"  [warn] fetch failed: {fail}", file=sys.stderr)
+    if en:
+        print(f"## Raw Candidates · last {args.hours}h ({len(deduped)} new, {skipped_seen} deduplicated)")
+        print(f"Saved to: {out}")
+        print("Note: These are unverified public signals. Open and verify original sources before scoring or adding to cards.json.")
+    else:
+        print(f"## 公开候选线索 · 近 {args.hours} 小时（新增 {len(deduped)} 条，去重跳过 {skipped_seen} 条）")
+        print(f"已保存：{out}")
+        print("提示：以下为未核验的原始线索，请逐条打开原页面核实并按评分规则筛选后再写入 cards.json。")
+    for idx, item in enumerate(deduped, 1):
+        meta = " · ".join(part for part in (item["source"], item["published_cst"], item["metrics"]) if part)
+        print(f"\n{idx}. **{item['title']}** ({meta})")
+        print(f"   - {item['url']}")
+        if item.get("discussion_url") and item["discussion_url"] != item["url"]:
+            print(f"   - Discussion: {item['discussion_url']}" if en else f"   - 讨论帖：{item['discussion_url']}")
+        if item.get("snippet"):
+            print(f"   - {item['snippet']}")
+    if not sources_ok and sources_failed:
+        return 1
+    return 0
 
 
 def cmd_feedback(args) -> int:
@@ -1075,6 +1664,29 @@ def build_parser() -> argparse.ArgumentParser:
     for command in (brief, review, feedback):
         command.add_argument("--dir", default="./workspace", help="工作区目录")
         command.set_defaults(func=cmd_feedback if command is feedback else cmd_report)
+
+    outcome = sub.add_parser("outcome", help="记录机会的实战进展、耗时、成本与真实收益")
+    outcome.add_argument("--dir", default="./workspace", help="工作区目录（默认 ./workspace）")
+    outcome.add_argument("--card", required=True, help="卡片编号")
+    outcome.add_argument("--stage", required=True, help="验证中 / 已成交 / 暂停 / 已放弃（也接受 testing / won / paused / dropped）")
+    outcome.add_argument("--hours", type=float, default=None, help="累计投入小时数")
+    outcome.add_argument("--cost", type=float, default=None, help="累计成本")
+    outcome.add_argument("--revenue", type=float, default=None, help="实际收入")
+    outcome.add_argument("--currency", default=None, help="货币代码（默认 CNY，如 USD）")
+    outcome.add_argument("--note", default=None, help="实战结果与复盘说明")
+    outcome.set_defaults(func=cmd_outcome)
+
+    fetch = sub.add_parser("fetch", help="从公开接口/RSS 自动采集候选线索并按历史记录去重（仅写 candidates.json）")
+    fetch.add_argument("--dir", default="./workspace", help="工作区目录（默认 ./workspace）")
+    fetch.add_argument("--sources", default="hn,github,ph,rss", help="采集来源，逗号分隔：hn,github,ph,rss")
+    fetch.add_argument("--hours", type=int, default=72, help="回看小时数（1–720，默认 72）")
+    fetch.add_argument("--limit", type=int, default=30, help="最多保留候选数（1–100，默认 30）")
+    fetch.add_argument("--query", default="", help="可选关键词（用于 HN 和 GitHub 过滤）")
+    fetch.add_argument("--feed", action="append", default=[], help="追加自定义 RSS/Atom 订阅地址，可多次传入")
+    fetch.add_argument("--timeout", type=int, default=15, help="单个来源超时秒数（默认 15）")
+    fetch.add_argument("--out", default=None, help="输出文件路径（默认 <dir>/candidates.json）")
+    fetch.add_argument("--lang", choices=("zh", "en"), default="zh", help="输出语言（zh / en，默认 zh）")
+    fetch.set_defaults(func=cmd_fetch)
 
     b = sub.add_parser("validate", help="校验工作区中的 4 个 JSON 文件")
     b.add_argument("--dir", default="./workspace", help="工作区目录（默认 ./workspace）")

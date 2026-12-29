@@ -3,6 +3,18 @@ export const STATUSES: Status[] = ["未确认", "深入", "采用", "保留", "�
 
 export interface SupportingSource { label: string; url: string }
 
+export type OutcomeStage = "验证中" | "已成交" | "暂停" | "已放弃";
+
+export interface CardOutcome {
+  stage: OutcomeStage | string;
+  hours?: number;
+  cost?: number;
+  revenue?: number;
+  currency?: string;
+  note?: string;
+  updated_at?: string;
+}
+
 export interface Card {
   id: string;
   title: string;
@@ -25,6 +37,7 @@ export interface Card {
   supporting_sources?: SupportingSource[];
   report_date: string;
   status: string;
+  outcome?: CardOutcome;
 }
 
 export interface Dimension { name: string; max: number }
@@ -52,11 +65,19 @@ export interface Run {
   discussion?: number;
 }
 
+export interface FeedbackEntry {
+  date?: string;
+  card_id: string;
+  action: string;
+  reason?: string;
+}
+
 export interface RadarState {
   example?: boolean;
   window_start_cst?: string;
   window_end_cst?: string;
   runs?: Run[];
+  feedback_log?: FeedbackEntry[];
 }
 
 export interface RadarData {

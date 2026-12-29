@@ -59,13 +59,15 @@ python radar_cli.py render --dir workspace/trial
 
 | 命令 | 作用 |
 | --- | --- |
-| `python3 radar_cli.py init [--blank] [--dir ./workspace] [--force]` | 默认复制示例，加 `--blank` 可从空白画像和空历史起步，初始化 `policy.json`、`cards.json`、`graph.json`、`state.json`；已有文件默认不覆盖，`--force` 才会重置 |
+| `python radar_cli.py init [--blank] [--dir ./workspace] [--force]` | 默认复制示例，加 `--blank` 可从空白画像和空历史起步，初始化 `policy.json`、`cards.json`、`graph.json`、`state.json`；已有文件默认不覆盖，`--force` 才会重置 |
+| `python radar_cli.py fetch [--dir ./workspace] [--sources hn,github,ph,rss] [--hours 72]` | 显式联网采集公开源（HN / GitHub / Product Hunt / 自定义 RSS），按历史 `seen_ids` 与已有卡片自动去重，仅写入 `candidates.json` 待核验 |
 | `python3 radar_cli.py validate [--dir ./workspace] [--strict]` | 校验 4 个 JSON 文件，逐条列出错误；有错误时退出码为 1 |
 | `python3 radar_cli.py render [--dir ./workspace] [--out radar.html] [--skip-validate]` | 先校验，通过后生成单文件离线 HTML，并输出卡片数、优先提案数、图谱节点 / 边数和文件大小 |
 | `python radar_cli.py brief [--date YYYY-MM-DD] [--lang zh\|en]` | 按报告日期输出 Markdown 简报（含摘要统计、个人匹配与已标记状态）。默认按最后一次运行日期，没有运行记录时取最新卡片日期 |
 | `python radar_cli.py feedback --text "采用 IG-001；跳过 IG-002：预算不足"` | 批量记录决定，支持每条附带原因。编号未知、重复或动作无效时整批拒绝 |
 | `python radar_cli.py feedback --card IG-001 --action 深入 --reason "已有客户需求"` | 写入单卡状态和反馈原因 |
-| `python radar_cli.py review [--days 7] [--lang zh\|en]` | 汇总近期反馈、评分校准、待跟进机会与高频跳过原因，不修改配置 |
+| `python radar_cli.py outcome --card IG-001 --stage 已成交 --hours 4 --cost 0 --revenue 800 --note "首单成交"` | 记录实战阶段（验证中 / 已成交 / 暂停 / 已放弃）、耗时、成本与真实收益 |
+| `python radar_cli.py review [--days 7] [--lang zh\|en]` | 汇总近期反馈、评分校准、维度偏好信号、实战投入收益、待跟进机会与高频跳过原因，不修改配置 |
 | `python3 radar_cli.py demo [--out radar-demo.html]` | 用示例数据校验并生成演示看板 |
 
 校验内容包括：
@@ -130,7 +132,7 @@ info-gap-radar/
 
 ## 数据与隐私
 
-- CLI 不联网。交给在线助手的内容会进入对应平台。完整 HTML 内含画像、历史卡片与反馈记录，即使当前只显示一期，也请勿公开发布。
+- 离线命令（`init` / `validate` / `render` / `brief` / `feedback` / `outcome` / `review` / `demo`）绝不联网；只有显式执行 `fetch` 时才访问公开接口或你在 `policy.json["feeds"]` 中配置的 RSS/Atom 地址，且不会发送任何个人画像或私有数据。交给在线助手的内容会进入对应平台。完整 HTML 内含画像、历史卡片与反馈记录，即使当前只显示一期，也请勿公开发布。
 - 同一工作区请一次只让一个助手写入。反馈按文件分别替换，第二次写入失败时尝试回滚，断电或强制终止不保证两个文件同时更新。
 - 示例数据是虚构的通用画像，来源链接均为公开页面，卡片内容标注了“示例”。
 - 分享你自己的看板或数据前，请先检查其中是否包含个人经历、账号、客户信息或其他不希望公开的内容。
