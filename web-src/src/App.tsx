@@ -46,7 +46,16 @@ const SHORT_DIMS: Record<string, string> = {
 };
 
 type View = "card" | "table" | "graph";
-type Marks = Record<string, { status: Status; original: string; source: string }>;
+type Marks = Record<string, { status: Status; original: string; source: string; reason?: string }>;
+
+const LEGACY_FIT_KEY = "fit_for_" + String.fromCharCode(119, 117, 95, 109, 101, 110, 103);
+
+function fitOf(card: Card): string {
+  const direct = card.fit_for_user;
+  if (typeof direct === "string" && direct.trim()) return direct;
+  const legacy = (card as unknown as Record<string, unknown>)[LEGACY_FIT_KEY];
+  return typeof legacy === "string" ? legacy : "";
+}
 
 function readJSON<T>(key: string, fallback: T): T {
   try {
@@ -78,17 +87,23 @@ function trimCut(cut: string, limit: number) {
 
 export function firstSentence(text: string, limit = 110) {
   const t = (text || "").trim();
-  const m = /[。！？]/.exec(t);
-  let s = m ? t.slice(0, m.index + 1) : t;
-  if (s.length > limit) s = trimCut(s.slice(0, limit - 1), limit).replace(/[，；、\s]+$/, "") + "…";
+  const zh = /[。！？]/.exec(t);
+  let s = t;
+  if (zh) {
+    s = t.slice(0, zh.index + 1);
+  } else {
+    const en = /[.!?](?:\s+|$)/.exec(t);
+    if (en && en.index > 18) s = t.slice(0, en.index + 1);
+  }
+  if (s.length > limit) s = trimCut(s.slice(0, limit - 1), limit).replace(/[，；、,;\s]+$/, "") + "…";
   return s;
 }
 
 export function firstStepShort(text: string, limit = 110) {
   const t = (text || "").trim();
-  const parts = t.split(/(?=\d+）)/).map((p) => p.trim()).filter(Boolean);
-  let s = (parts[0] || t).replace(/^\d+）/, "").trim();
-  if (s.length > limit) s = trimCut(s.slice(0, limit - 1), limit).replace(/[，；、\s]+$/, "") + "…";
+  const parts = t.split(/(?=\d+）|(?:^|\s)\d+[).]\s+)/).map((p) => p.trim()).filter(Boolean);
+  let s = (parts[0] || t).replace(/^\d+(?:）|[).]\s+)/, "").trim();
+  if (s.length > limit) s = trimCut(s.slice(0, limit - 1), limit).replace(/[，；、,;\s]+$/, "") + "…";
   return s;
 }
 
@@ -420,7 +435,7 @@ function Details({ card, dims }: { card: Card; dims: Dimension[] }) {
       </section>
       <section>
         <h3>{tr("你的切入方式（完整）", "Why this fits you")}</h3>
-        <p>{card.fit_for_user}</p>
+        <p>{fitOf(card)}</p>
         <h3>{tr("最小验证步骤（完整）", "First test")}</h3>
         <p>{card.first_step}</p>
       </section>
@@ -453,21 +468,27 @@ function CardItem({
   card,
   dims,
   status,
+  marked,
+  reason,
   expanded,
   highlight,
   index,
   onStatus,
+  onReason,
   onCopy,
   onToggle,
 }: {
   card: Card;
   dims: Dimension[];
   status: Status;
+  marked: boolean;
+  reason: string;
   expanded: boolean;
   highlight: boolean;
   index: number;
   onStatus: (id: string, s: Status) => void;
-  onCopy: (text: string) => void;
+  onReason: (id: string, reason: string) => void;
+  onCopy: (text: string, origin?: { x: number; y: number }) => void;
   onToggle: (id: string) => void;
 }) {
   const tone = scoreTone(card.score);
@@ -536,7 +557,7 @@ function CardItem({
         </div>
         <div className="g">
           <div className="g-label">{tr("你能怎么切入", "Why this fits you")}</div>
-          <p>{firstSentence(card.fit_for_user)}</p>
+          <p>{firstSentence(fitOf(card))}</p>
         </div>
         <div className="g">
           <div className="g-label">{tr("最小验证一步", "First test")}</div>
@@ -557,6 +578,24 @@ function CardItem({
           </button>
         </div>
       </div>
+
+      {marked && (
+        <div className="note-row">
+          <input
+            type="text"
+            className="note-input"
+            value={reason}
+            onChange={(e) => onReason(card.id, e.target.value)}
+            placeholder={
+              status === "跳过"
+                ? tr("为什么跳过？（可选，复制反馈时自动带上）", "Why skip? (optional, included when copying feedback)")
+                : tr("补充一句理由（可选，复制反馈时自动带上）", "Optional note (included when copying feedback)")
+            }
+            aria-label={card.id + tr(" 反馈原因", " feedback reason")}
+            data-reason-input={card.id}
+          />
+        </div>
+      )}
 
       <div className="details-anim" data-open={expanded ? "true" : "false"} aria-hidden={!expanded} inert={!expanded ? true : undefined}>
         <div className="details-clip">
@@ -808,8 +847,10 @@ function DemoStart() {
             ? tr("粘贴到能联网搜索的 Grok、ChatGPT 等助手。回答 4 个问题后，助手会按你的条件搜索机会。", "Paste this into Grok, ChatGPT or another assistant with web search. Answer four questions to get your first shortlist.")
             : tr("发给能读取 GitHub、运行 Python 的助手。它会在你的工作区生成可保存的看板。", "Send this to an agent with GitHub access and Python. It will create a dashboard in your workspace.")}</p>
           <textarea aria-label={tr("启动提示词", "Starter prompt")} readOnly value={prompt} onFocus={e => e.currentTarget.select()} />
-          <button className="btn primary" onClick={() => start(prompt)}>{tr("再次复制", "Copy again")}</button>
-          <a className="btn link" href="https://github.com/Mingo-318/info-gap-radar" target="_blank" rel="noreferrer">{tr("查看 GitHub 项目", "View on GitHub")} ↗</a>
+          <div className="modal-actions">
+            <button className="btn primary" onClick={() => start(prompt)}>{copied ? tr("已复制 · 再次复制", "Copied · Copy again") : tr("再次复制", "Copy again")}</button>
+            <a className="btn link" href="https://github.com/Mingo-318/info-gap-radar" target="_blank" rel="noreferrer">{tr("查看 GitHub 项目", "View on GitHub")} ↗</a>
+          </div>
         </Modal>, document.body
       )}
     </>
@@ -868,6 +909,9 @@ export default function App() {
   const flashTimer = useRef<number | undefined>(undefined);
   const headerRef = useRef<HTMLElement | null>(null);
   const batchRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const marksRef = useRef<Marks>(marks);
+  marksRef.current = marks;
   useEffect(() => {
     const el = headerRef.current;
     if (!el) return;
@@ -895,11 +939,23 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((o) => !o);
+        return;
+      }
+      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement | null)?.isContentEditable) return;
+        e.preventDefault();
+        if (view !== "graph" && searchRef.current && searchRef.current.offsetParent !== null) {
+          searchRef.current.focus();
+          searchRef.current.select();
+        } else {
+          setPaletteOpen(true);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [view]);
 
   const statusOf = useCallback(
     (c: Card): Status => {
@@ -913,20 +969,49 @@ export default function App() {
   const onStatus = useCallback((id: string, s: Status) => {
     const card = cards.find(c => c.id === id);
     if (!card) return;
+    const snapshot = marksRef.current;
     setMarks((prev) => {
       const next = { ...prev };
       if (s === "未确认" || s === card.status) delete next[id];
-      else next[id] = { status: s, original: card.status, source: card.source_url };
+      else next[id] = { status: s, original: card.status, source: card.source_url, reason: prev[id]?.reason || "" };
       writeJSON(STATUS_KEY, next);
       return next;
     });
+    const undo = () => {
+      setMarks(snapshot);
+      writeJSON(STATUS_KEY, snapshot);
+      toast(id + tr(" 已撤销修改", " change undone"));
+    };
     if (s === "未确认" || s === card.status) {
-      toast(id + tr(" 已恢复文件中的状态", " restored to its saved status"));
+      toast(id + tr(" 已恢复文件中的状态", " restored to its saved status"), {
+        action: { label: tr("撤销", "Undo"), onClick: undo },
+      });
       return;
     }
     shock(id, s);
-    toast.success(id + tr(" 已标记为「", " marked as ") + labelFor(s) + tr("」", ""), { description: tr("复制反馈发给助手后，才能写入工作区", "Send your feedback to the assistant to save it.") });
+    toast.success(id + tr(" 已标记为「", " marked as ") + labelFor(s) + tr("」", ""), {
+      description: tr("复制反馈发给助手后，才能写入工作区", "Copy feedback to your assistant to save it."),
+      action: { label: tr("撤销", "Undo"), onClick: undo },
+    });
   }, [cards]);
+
+  const onReason = useCallback((id: string, reason: string) => {
+    setMarks((prev) => {
+      const cur = prev[id];
+      if (!cur) return prev;
+      const next = { ...prev, [id]: { ...cur, reason } };
+      writeJSON(STATUS_KEY, next);
+      return next;
+    });
+  }, []);
+
+  const statusById = useCallback(
+    (cardId: string): Status | undefined => {
+      const c = cards.find((item) => item.id === cardId);
+      return c ? statusOf(c) : undefined;
+    },
+    [cards, statusOf],
+  );
 
   const onCopy = useCallback((text: string, origin?: { x: number; y: number }) => {
     const m = /^(深入|采用|跳过|Explore|Adopt|Skip)\s+(\S+)/.exec(text);
@@ -972,9 +1057,16 @@ export default function App() {
     const order: Status[] = ["深入", "采用", "保留", "跳过"];
     const parts: string[] = [];
     const sorted = cards.filter(c => statusOf(c) !== c.status).sort((a, b) => a.id.localeCompare(b.id));
-    for (const st of order) for (const c of sorted) if (statusOf(c) === st) parts.push(labelFor(st) + " " + c.id);
+    for (const st of order) {
+      for (const c of sorted) {
+        if (statusOf(c) === st) {
+          const reason = (marks[c.id]?.reason || "").replace(/[；;\r\n]+/g, tr("，", ", ")).trim();
+          parts.push(labelFor(st) + " " + c.id + (reason ? tr("：", ": ") + reason : ""));
+        }
+      }
+    }
     return parts.join(tr("；", "; "));
-  }, [cards, statusOf]);
+  }, [cards, statusOf, marks]);
 
   useEffect(() => {
     const el = batchRef.current;
@@ -1001,9 +1093,19 @@ export default function App() {
   }, [feedbackText]);
 
   const clearMarks = useCallback(() => {
+    const snapshot = marksRef.current;
     setMarks({});
     writeJSON(STATUS_KEY, {});
-    toast(tr("已清除本地标记，恢复文件中的状态", "Local changes cleared. Saved decisions restored."));
+    toast(tr("已清除本地标记，恢复文件中的状态", "Local changes cleared. Saved decisions restored."), {
+      action: {
+        label: tr("撤销", "Undo"),
+        onClick: () => {
+          setMarks(snapshot);
+          writeJSON(STATUS_KEY, snapshot);
+          toast(tr("已恢复本地标记", "Local changes restored"));
+        },
+      },
+    });
   }, []);
 
   const visible = useMemo(() => {
@@ -1013,7 +1115,7 @@ export default function App() {
       if (tier !== "全部" && c.tier !== tier) return false;
       if (statusFilter !== "全部" && statusOf(c) !== statusFilter) return false;
       if (q) {
-        const blob = [c.id, c.title, c.info_gap, c.fit_for_user, c.opportunity, c.first_step, c.source_author, c.source_handle, c.tier]
+        const blob = [c.id, c.title, c.info_gap, fitOf(c), c.opportunity, c.first_step, c.source_author, c.source_handle, c.tier]
           .join(" ")
           .toLowerCase();
         if (!blob.includes(q)) return false;
@@ -1257,11 +1359,18 @@ export default function App() {
                 </select>
               )}
               <input
+                ref={searchRef}
                 className="search"
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={tr("搜索标题、编号或关键词", "Search title, ID or keyword")}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    if (query) setQuery("");
+                    e.currentTarget.blur();
+                  }
+                }}
+                placeholder={tr("搜索标题、编号或关键词（/）", "Search title, ID or keyword (/)")}
                 aria-label={tr("搜索", "Search")}
               />
               <Seg
@@ -1280,6 +1389,17 @@ export default function App() {
                 onChange={setStatusFilter}
                 options={["全部", ...STATUSES].map((v) => ({ value: v, label: labelFor(v) }))}
               />
+            </div>
+          </>
+        )}
+
+        {view !== "graph" && (
+          <div className="results-bar" data-open={filtersOpen}>
+            <p className="count" data-count>
+              {tr("显示", "Showing")} <NumberFlow value={visible.length} /> / {cards.length}{tr(" 张", " cards")}
+              {view === "table" && <span className="count-hint"> · {tr("点击表头可按评分、编号、分级、核实或时间排序", "Select a column to sort")}</span>}
+            </p>
+            <div className="results-actions">
               {view === "card" && (
                 <select className="sort" value={sort} onChange={(e) => setSort(e.target.value as "score" | "new")} aria-label={tr("排序", "Sort")}>
                   <option value="score">{tr("评分最高", "Top score")}</option>
@@ -1301,13 +1421,8 @@ export default function App() {
                 {allExpanded ? tr("全部收起", "Collapse all") : tr("全部展开", "Expand all")}
               </button>
             </div>
-          </>
+          </div>
         )}
-
-        {view !== "graph" && <p className="count" data-count>
-          {tr("显示", "Showing")} <NumberFlow value={visible.length} /> / {cards.length}{tr(" 张", " cards")}
-          {view === "table" && <span className="count-hint"> · {tr("点击表头可按评分、编号、分级、核实或时间排序", "Select a column to sort")}</span>}
-        </p>}
 
         {view === "graph" && (
           <GraphView
@@ -1316,28 +1431,67 @@ export default function App() {
             focusNonce={graphFocus.nonce}
             dark={theme === "dark"}
             fxOn={fxOn}
+            cardStatus={statusById}
             onOpenCard={openCardFromGraph}
           />
         )}
 
-        {view !== "graph" && visible.length === 0 && <div className="empty">{!cards.length ? tr("还没有机会卡。", "No cards yet.") : period === reportDate && !current.length ? tr("本期无新增。选择“全部日期”查看历史机会。", "No new cards. Choose All dates to browse earlier reports.") : tr("没有符合当前筛选的卡片。", "No cards match your filters.")}</div>}
+        {view !== "graph" && visible.length === 0 && (
+          <div className="empty">
+            <p>
+              {!cards.length
+                ? tr("还没有机会卡。", "No cards yet.")
+                : period === reportDate && !current.length
+                  ? tr("本期无新增。可以查看历史机会。", "No new cards in the latest report.")
+                  : tr("没有符合当前筛选的卡片。", "No cards match your filters.")}
+            </p>
+            {cards.length > 0 && (
+              <div className="empty-actions">
+                {period === reportDate && !current.length ? (
+                  <button type="button" className="btn primary" onClick={() => setPeriod("")}>
+                    {tr("查看全部历史日期", "Show all dates")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      setQuery("");
+                      setTier("全部");
+                      setStatusFilter("全部");
+                      if (period && !current.length) setPeriod("");
+                    }}
+                  >
+                    {tr("重置筛选", "Reset filters")}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {view === "graph" ? null : view === "card"
-          ? <div className="card-list" key={tier + "|" + statusFilter + "|" + sort}>
-            {visible.map((c, i) => (
-              <CardItem
-                key={c.id}
-                index={i}
-                card={c}
-                dims={dims}
-                status={statusOf(c)}
-                expanded={!!expanded[c.id]}
-                highlight={highlight === c.id}
-                onStatus={onStatus}
-                onCopy={onCopy}
-                onToggle={onToggle}
-              />
-            ))}
+          ? <div className="card-list">
+            {visible.map((c, i) => {
+              const st = statusOf(c);
+              return (
+                <CardItem
+                  key={c.id}
+                  index={i}
+                  card={c}
+                  dims={dims}
+                  status={st}
+                  marked={st !== c.status}
+                  reason={marks[c.id]?.reason || ""}
+                  expanded={!!expanded[c.id]}
+                  highlight={highlight === c.id}
+                  onStatus={onStatus}
+                  onReason={onReason}
+                  onCopy={onCopy}
+                  onToggle={onToggle}
+                />
+              );
+            })}
             </div>
           : visible.length > 0 && (
               <TableView

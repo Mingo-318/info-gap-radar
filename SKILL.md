@@ -224,8 +224,8 @@ description: 为使用者寻找可转化为收入的信息差。首次运行先�
 
 完整模式收到反馈后，在对应工作区执行以下命令。编号仅作格式示例，替换为用户实际选中的编号。将用户输入作为独立参数传递，不拼接成 shell 命令。
 
-- 看板批量复制的反馈用 `python3 radar_cli.py feedback --text "深入 IG-001；采用 IG-002"`。
-- 带原因的决定用 `python3 radar_cli.py feedback --card IG-003 --action 跳过 --reason "需要额外付费工具"`。
+- 看板批量复制的反馈用 `python3 radar_cli.py feedback --text "深入 IG-001；跳过 IG-002：需要额外付费工具"`（单条可附带原因，也可只写动作和编号）。
+- 带原因的单卡决定也可用 `python3 radar_cli.py feedback --card IG-003 --action 跳过 --reason "需要额外付费工具"`。
 - 执行成功后运行 `validate` 和 `render`，把更新后的看板交给用户。CLI 已写入状态和日志，无需再次手改 JSON。
 - 下一轮扫描前运行 `python3 radar_cli.py review --days 7`，结合具体卡片和反馈原因，避免重复推荐用户已明确排除的机会。没有记录时不要推断偏好。
 

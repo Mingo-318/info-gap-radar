@@ -36,24 +36,24 @@ Open `demo.html?lang=en` in your browser or use the language button. Ask your ag
 
 ```sh
 python radar_cli.py validate
-python radar_cli.py brief
+python radar_cli.py brief --lang en
 python radar_cli.py render
 ```
 
-Open `workspace/radar.html`. The dashboard uses your browser language by default. Switching languages changes the interface and demo content. Your own text stays in its original language. The CLI diagnostics and stored status codes use Chinese. The agent can explain the results in English.
+Open `workspace/radar.html`. The dashboard uses your browser language by default. Switching languages changes the interface and demo content. Your own text stays in its original language. `brief --lang en` and `review --lang en` output English reports directly, while validation diagnostics and stored status codes remain in Chinese for compatibility.
 
 ## Review what you actually chose
 
-Browser decisions stay local until you copy them to your agent or pass them to the CLI. Replace the IDs below with your own.
+Browser decisions and optional notes stay local until you copy them to your agent or pass them to the CLI. Replace the IDs below with your own.
 
 ```sh
-python radar_cli.py feedback --text "Explore IG-001; Save IG-002"
-python radar_cli.py feedback --card IG-003 --action Skip --reason "Needs paid tools"
-python radar_cli.py review --days 7
+python radar_cli.py feedback --text "Explore IG-001; Skip IG-002: Needs paid tools"
+python radar_cli.py feedback --card IG-003 --action Adopt --reason "Customer asked for this"
+python radar_cli.py review --days 7 --lang en
 python radar_cli.py render
 ```
 
-The review counts decisions, including changes on the same card, over calendar days in UTC+8. Replaying the same decision without a new reason does not add a record. Use `brief --date YYYY-MM-DD` for an earlier report. Repeated primary URLs trigger warnings, not automatic deletion.
+The review counts decisions, including changes on the same card, over calendar days in UTC+8, and highlights your active pipeline (Adopt / Explore) alongside score calibration against skipped cards. Replaying the same decision without a new reason does not add a record. Use `brief --date YYYY-MM-DD` for an earlier report. Repeated primary URLs (ignoring tracking parameters, trailing slashes and `twitter.com`/`x.com` host differences) trigger warnings, not automatic deletion.
 
 ## Privacy and development
 

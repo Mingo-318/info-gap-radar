@@ -50,8 +50,8 @@ python radar_cli.py render --dir workspace/trial
 
 1. 运行 `python radar_cli.py init --blank`。默认目录是 `workspace/`，已有文件不覆盖。已有示例工作区时，换一个新目录，后续命令都传同一个 `--dir`。
 2. 让助手按 [SKILL.md](SKILL.md) 填写画像、扫描来源和更新数据。运行 `python radar_cli.py validate`，通过后用 `python radar_cli.py brief` 看最新一期，或用 `python radar_cli.py render` 生成 `workspace/radar.html`。
-3. 看板默认显示最近一期。选择“全部日期”找历史卡。在看板标记后，点“复制反馈给助手”，发给原助手，或把内容传给 `feedback --text`。本地标记只暂存在浏览器中。写回工作区后重新运行 `render`。
-4. 运行 `python radar_cli.py review` 看近七天的反馈次数、比例和常见跳过原因。同一张卡从“深入”变成“采用”算两次决定。按北京时间统计，包含今天。调整筛选规则前请先确认原因。
+3. 看板默认显示最近一期。选择“全部日期”找历史卡。在看板标记后，可直接补充一句原因（可选），再点“复制反馈给助手”，发给原助手，或把内容传给 `feedback --text`。本地标记只暂存在浏览器中。写回工作区后重新运行 `render`。
+4. 运行 `python radar_cli.py review` 看近七天的反馈次数、比例、评分校准、待跟进机会和常见跳过原因。同一张卡从“深入”变成“采用”算两次决定。按北京时间统计，包含今天。调整筛选规则前请先确认原因。
 
 升级前请先复制旧看板尚未同步的标记。新版按看板路径、卡片来源和原状态识别本地标记，避免不同工作区的同编号卡片互相影响。已写入 JSON 的历史记录可直接沿用。
 
@@ -62,10 +62,10 @@ python radar_cli.py render --dir workspace/trial
 | `python3 radar_cli.py init [--blank] [--dir ./workspace] [--force]` | 默认复制示例，加 `--blank` 可从空白画像和空历史起步，初始化 `policy.json`、`cards.json`、`graph.json`、`state.json`；已有文件默认不覆盖，`--force` 才会重置 |
 | `python3 radar_cli.py validate [--dir ./workspace] [--strict]` | 校验 4 个 JSON 文件，逐条列出错误；有错误时退出码为 1 |
 | `python3 radar_cli.py render [--dir ./workspace] [--out radar.html] [--skip-validate]` | 先校验，通过后生成单文件离线 HTML，并输出卡片数、优先提案数、图谱节点 / 边数和文件大小 |
-| `python radar_cli.py brief [--date YYYY-MM-DD]` | 按报告日期输出 Markdown 简报。默认按最后一次运行日期，没有运行记录时取最新卡片日期 |
-| `python radar_cli.py feedback --text "采用 IG-001；保留 IG-002"` | 批量记录决定。编号未知、重复或动作无效时整批拒绝 |
+| `python radar_cli.py brief [--date YYYY-MM-DD] [--lang zh\|en]` | 按报告日期输出 Markdown 简报（含摘要统计、个人匹配与已标记状态）。默认按最后一次运行日期，没有运行记录时取最新卡片日期 |
+| `python radar_cli.py feedback --text "采用 IG-001；跳过 IG-002：预算不足"` | 批量记录决定，支持每条附带原因。编号未知、重复或动作无效时整批拒绝 |
 | `python radar_cli.py feedback --card IG-001 --action 深入 --reason "已有客户需求"` | 写入单卡状态和反馈原因 |
-| `python radar_cli.py review [--days 7]` | 汇总近期反馈，不修改配置 |
+| `python radar_cli.py review [--days 7] [--lang zh\|en]` | 汇总近期反馈、评分校准、待跟进机会与高频跳过原因，不修改配置 |
 | `python3 radar_cli.py demo [--out radar-demo.html]` | 用示例数据校验并生成演示看板 |
 
 校验内容包括：
@@ -75,7 +75,7 @@ python radar_cli.py render --dir workspace/trial
 - `score` 与 `tier` 对应（80–100 优先提案 / 60–79 讨论候选 / ≤59 不建卡）；
 - 可选字段 `key_claims_verified`、`needs_paid_tools`、`has_actionable_steps`、`red_line_hit` 只能填写 JSON 布尔值 `true` 或 `false`，不使用时省略字段；
 - 未知核验状态或 `key_claims_verified: false` 时最高 69 分。未核实或部分未核实也受此限制，只有这两种状态显式标记 `key_claims_verified: true` 时可例外放行并给出警告；
-- 主来源和补充链接格式。跨卡主来源相同会提示编号，比较时忽略 UTM 跟踪参数和锚点，保留业务参数，不会自动删卡；
+- 主来源和补充链接格式。跨卡主来源相同会提示编号，比较时忽略大小写、末尾斜杠、常见跟踪参数（如 UTM / `fbclid` / `gclid` 及 X 分享参数 `s`、`t`）和锚点，保留业务参数，不会自动删卡；
 - 图谱节点 ID 唯一、`type` 属于 capability / note / opportunity / channel / constraint、没有悬空边、opportunity 节点的 `cardId` 存在于 `cards.json`；
 - `state.json` 的窗口格式、`seen_ids`、`runs` 和 `feedback_log`。
 

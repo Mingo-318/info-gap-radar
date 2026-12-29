@@ -1,4 +1,5 @@
 import { tr, labelFor } from "./i18n";
+import type { Status } from "./types";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 
 export type NodeType = "capability" | "note" | "opportunity" | "channel" | "constraint";
@@ -72,6 +73,7 @@ export function GraphView({
   focusNonce,
   dark,
   fxOn,
+  cardStatus,
   onOpenCard,
 }: {
   graph: GraphData;
@@ -79,6 +81,7 @@ export function GraphView({
   focusNonce: number;
   dark: boolean;
   fxOn: boolean;
+  cardStatus?: (cardId: string) => Status | undefined;
   onOpenCard: (cardId: string) => void;
 }) {
   const nodes = graph.nodes || [];
@@ -112,7 +115,6 @@ export function GraphView({
   const [hover, setHover] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
   const [filter, setFilter] = useState("");
-  const [, force] = useState(0);
 
   const selectedRef = useRef<string | null>(null);
   selectedRef.current = selected;
@@ -301,7 +303,7 @@ export function GraphView({
       }
     }
     alphaRef.current = Math.max(0, alpha * 0.975 - 0.0005);
-  }, [nodes, edges, visibleIds]);
+  }, [nodes, edges, visibleIds, byId, radiusOf]);
 
   /* ---------- drawing ---------- */
   const draw = useCallback(() => {
@@ -413,7 +415,6 @@ export function GraphView({
       }
     }
     const fontPx = Math.max(11, Math.min(13, 12 / Math.sqrt(view.k)));
-    ctx.font = "600 " + fontPx / Math.min(1, view.k) * Math.min(1, view.k) + "px -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif";
     const fs = view.k < 1 ? fontPx / view.k : fontPx;
     ctx.font = "600 " + fs + "px -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif";
     ctx.textAlign = "center";
@@ -607,9 +608,9 @@ export function GraphView({
         maxY = Math.max(maxY, p.y);
       }
       // keep room for labels in screen pixels, so edge labels are never clipped
-      const padX = w < 600 ? 62 : 84;
-      const padTop = 34;
-      const padBot = 46;
+      const padX = w < 600 ? 64 : 88;
+      const padTop = 36;
+      const padBot = 62;
       const k = Math.max(0.3, Math.min(1.6, Math.min((w - padX * 2) / Math.max(1, maxX - minX), (h - padTop - padBot) / Math.max(1, maxY - minY))));
       viewRef.current = { k, x: w / 2 - ((minX + maxX) / 2) * k, y: padTop + (h - padTop - padBot) / 2 - ((minY + maxY) / 2) * k };
     },
@@ -626,7 +627,7 @@ export function GraphView({
       }
       draw();
       const animating = fxOn && !document.hidden;
-      if (alphaRef.current > 0.01 || animating || selectedRef.current) {
+      if (alphaRef.current > 0.01 || animating) {
         rafRef.current = requestAnimationFrame(loop);
       } else {
         runningRef.current = false;
@@ -643,7 +644,12 @@ export function GraphView({
 
   useEffect(() => {
     kick();
+    const onVis = () => {
+      if (!document.hidden) kick();
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
+      document.removeEventListener("visibilitychange", onVis);
       cancelAnimationFrame(rafRef.current);
       runningRef.current = false;
     };
@@ -912,7 +918,7 @@ export function GraphView({
           <input
             className="graph-filter"
             type="search"
-            placeholder={tr("过滤节点，如 商汤、GEO", "Search nodes")}
+            placeholder={tr("搜索节点或关键词…", "Search nodes or keywords…")}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             aria-label={tr("过滤图谱节点", "Filter graph nodes")}
@@ -939,24 +945,26 @@ export function GraphView({
             onWheel={onWheel}
           />
           <div className="graph-hint">{tr("拖动节点调整 · 拖空白平移 · 滚轮/双指缩放 · 点节点看关联", "Drag nodes or pan the canvas · Pinch or scroll to zoom · Select a node for connections")}</div>
-          <div className="graph-legend" aria-hidden="true">
-            {TYPE_ORDER.map((t) => (
-              <span key={t}><i style={{ background: colorOf(t), boxShadow: "0 0 8px " + colorOf(t) }} />{TYPE_META[t].label}</span>
-            ))}
-          </div>
           {!selNode && <div className="graph-stats">{visibleIds.size} {tr("个节点", "nodes")} · {edges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target)).length} {tr("条关系", "links")}</div>}
         </div>
 
         {selNode && (
           <aside className="graph-detail" data-graph-detail={selNode.id} key={selNode.id}>
             <div className="gd-head">
-              <span className={"gd-type t-" + selNode.type} style={{ color: colorOf(selNode.type), borderColor: hexA(colorOf(selNode.type), 0.5) }}>
-                <i style={{ background: colorOf(selNode.type) }} />
-                {TYPE_META[selNode.type].label}
-              </span>
-              {selNode.cardId && <span className="gd-cardid">{selNode.cardId}{selNode.score != null ? " · " + selNode.score + tr(" 分", " pts") : ""}{selNode.tier ? " · " + labelFor(selNode.tier) : ""}</span>}
-              {selNode.date && <span className="gd-date">{selNode.date} {tr("记录", "recorded")}</span>}
-              {selNode.private && <span className="gd-private">{tr("私密", "Private")}</span>}
+              <div className="gd-meta">
+                <span className={"gd-type t-" + selNode.type} style={{ color: colorOf(selNode.type), borderColor: hexA(colorOf(selNode.type), 0.5) }}>
+                  <i style={{ background: colorOf(selNode.type) }} />
+                  {TYPE_META[selNode.type].label}
+                </span>
+                {selNode.cardId && <span className="gd-cardid">{selNode.cardId}{selNode.score != null ? " · " + selNode.score + tr(" 分", " pts") : ""}{selNode.tier ? " · " + labelFor(selNode.tier) : ""}</span>}
+                {selNode.cardId && cardStatus?.(selNode.cardId) && cardStatus(selNode.cardId) !== "未确认" && (
+                  <span className="gd-status" data-marked={cardStatus(selNode.cardId)}>
+                    {labelFor(cardStatus(selNode.cardId)!)}
+                  </span>
+                )}
+                {selNode.date && <span className="gd-date">{selNode.date} {tr("记录", "recorded")}</span>}
+                {selNode.private && <span className="gd-private">{tr("私密", "Private")}</span>}
+              </div>
               <button type="button" className="gd-close" onClick={() => setSelected(null)} aria-label={tr("关闭详情", "Close details")}>✕</button>
             </div>
             <h2 className="gd-title">{selNode.label}</h2>
@@ -996,7 +1004,6 @@ export function GraphView({
           </aside>
         )}
       </div>
-      <span hidden data-force={force.length} />
     </div>
   );
 }

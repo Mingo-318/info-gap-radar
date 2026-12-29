@@ -63,6 +63,77 @@ LEGACY_FIT_KEY = "fit_for_" + "".join(chr(c) for c in (119, 117, 95, 109, 101, 1
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 CST_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
+TRACKING_PARAMS = {"fbclid", "gclid", "mc_cid", "mc_eid", "ref_src", "ref_url", "spm"}
+X_HOSTS = {"x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"}
+ACTION_ALIASES = dict(zip(("explore", "adopt", "save", "skip"), FEEDBACK_ACTIONS))
+REASON_SPLIT_RE = re.compile(r"^(\S+?)(?:\s*(?:[:：,，—–]|-\s+)\s*(.+)|\s*[（(]\s*(.+?)\s*[)）])?$")
+EN_LABELS = {
+    "优先提案": "Priority",
+    "讨论候选": "Consider",
+    "不建卡": "Discard",
+    "已核实": "Verified",
+    "部分未核实": "Partial",
+    "未核实": "Unverified",
+    "未确认": "Pending",
+    "深入": "Explore",
+    "采用": "Adopt",
+    "保留": "Save",
+    "跳过": "Skip",
+}
+
+
+def is_valid_iso_date(v: str) -> bool:
+    if not DATE_RE.match(v):
+        return False
+    try:
+        return date.fromisoformat(v).isoformat() == v
+    except ValueError:
+        return False
+
+
+def parse_cst_time(v: str) -> datetime | None:
+    if not CST_RE.match(v):
+        return None
+    try:
+        return datetime.strptime(v, "%Y-%m-%d %H:%M")
+    except ValueError:
+        return None
+
+
+def canonical_source_key(raw_url: str) -> tuple:
+    url = urlparse(raw_url)
+    scheme = url.scheme.lower()
+    host = url.netloc.lower()
+    if host in X_HOSTS:
+        host = "x.com"
+    path = (url.path or "/").rstrip("/") or "/"
+    is_x_status = host == "x.com" and "/status/" in path.lower()
+    if is_x_status:
+        path = path.lower()
+    params = tuple(sorted(
+        (k, v)
+        for k, v in parse_qsl(url.query, keep_blank_values=True)
+        if not k.lower().startswith("utm_")
+        and k.lower() not in TRACKING_PARAMS
+        and not (is_x_status and k.lower() in ("s", "t"))
+    ))
+    return (scheme, host, path, url.params, params)
+
+
+def parse_feedback_item(item: str) -> tuple[str, str, str] | None:
+    parts = item.strip().split(None, 1)
+    if len(parts) != 2:
+        return None
+    raw_action, rest = parts[0], parts[1].strip()
+    action = ACTION_ALIASES.get(raw_action.lower(), raw_action)
+    if action not in FEEDBACK_ACTIONS or not rest:
+        return None
+    m = REASON_SPLIT_RE.match(rest)
+    if not m:
+        return None
+    cid = m.group(1)
+    reason = (m.group(2) or m.group(3) or "").strip()
+    return action, cid, reason
 
 
 class Report:
@@ -234,14 +305,11 @@ def validate_cards(cards_raw, dims: dict, policy, rep: Report) -> set:
             if problem:
                 rep.err(label, f"source_url 格式错误（{c['source_url']}）：{problem}")
             else:
-                url = urlparse(c["source_url"])
-                params = tuple(sorted((k, v) for k, v in parse_qsl(url.query, keep_blank_values=True)
-                                      if not k.lower().startswith("utm_")))
-                key = (url.scheme, url.netloc.lower(), url.path or "/", url.params, params)
+                key = canonical_source_key(c["source_url"])
                 if key in sources:
                     rep.warn(label, f"疑似重复来源，已用于 {sources[key]}。请核对是否有新的事实")
                 else:
-                    sources[key] = cid
+                    sources[key] = cid if is_text(cid) else label
         ss = c.get("supporting_sources")
         if ss is not None:
             if not isinstance(ss, list):
@@ -255,8 +323,8 @@ def validate_cards(cards_raw, dims: dict, policy, rep: Report) -> set:
                     if problem:
                         rep.err(label, f"supporting_sources[{j}].url 格式错误（{s.get('url')}）：{problem}")
 
-        if is_text(c.get("report_date")) and not DATE_RE.match(c["report_date"]):
-            rep.warn(label, f"report_date 建议使用 YYYY-MM-DD 格式，当前为 {c['report_date']}")
+        if is_text(c.get("report_date")) and not is_valid_iso_date(c["report_date"]):
+            rep.warn(label, f"report_date 建议使用有效日期 YYYY-MM-DD，当前为 {c['report_date']}")
         st = c.get("status")
         if st is not None and st not in STATUSES:
             rep.warn(label, f"status 建议为 {' / '.join(STATUSES)} 之一，当前为 {st}")
@@ -425,12 +493,22 @@ def validate_state(state, card_ids: set, rep: Report) -> None:
     if not isinstance(state, dict):
         rep.err("state.json", "顶层必须是 JSON 对象")
         return
+    parsed_win: dict[str, datetime] = {}
     for f in ("window_start_cst", "window_end_cst"):
         v = state.get(f)
         if v is None:
             rep.warn("state.json", f"缺少 {f}（扫描窗口，格式 YYYY-MM-DD HH:MM）")
-        elif not isinstance(v, str) or (v and not CST_RE.match(v)):
+        elif not isinstance(v, str):
             rep.err("state.json", f"{f} 必须是字符串，格式 YYYY-MM-DD HH:MM，当前为 {v!r}")
+        elif v:
+            dt = parse_cst_time(v)
+            if dt is None:
+                rep.err("state.json", f"{f} 必须是有效时间，格式 YYYY-MM-DD HH:MM，当前为 {v!r}")
+            else:
+                parsed_win[f] = dt
+    if "window_start_cst" in parsed_win and "window_end_cst" in parsed_win:
+        if parsed_win["window_start_cst"] > parsed_win["window_end_cst"]:
+            rep.warn("state.json", f"window_start_cst（{state['window_start_cst']}）晚于 window_end_cst（{state['window_end_cst']}）")
     if "seen_ids" not in state and "seen_post_ids" not in state:
         rep.warn("state.json", "缺少 seen_ids（已见来源 ID 列表，用于增量去重）")
     for f in ("seen_ids", "seen_post_ids"):
@@ -447,6 +525,8 @@ def validate_state(state, card_ids: set, rep: Report) -> None:
                 rep.err(f"state.json runs[{i}]", "必须是对象")
             elif not is_text(r.get("report_date")):
                 rep.err(f"state.json runs[{i}]", "缺少 report_date")
+            elif not is_valid_iso_date(r["report_date"]):
+                rep.warn(f"state.json runs[{i}]", f"report_date 建议使用有效日期 YYYY-MM-DD，当前为 {r['report_date']}")
     fb = state.get("feedback_log")
     if fb is None:
         rep.warn("state.json", "缺少 feedback_log（用户反馈记录数组，可为空数组）")
@@ -560,29 +640,52 @@ def cmd_report(args) -> int:
     for warning in rep.warnings:
         print(f"  [警告] {warning}", file=sys.stderr)
     state, cards = s["state"], s["cards_data"]
+    en = getattr(args, "lang", "zh") == "en"
+    lbl = (lambda v: EN_LABELS.get(v, v)) if en else (lambda v: v)
     if any(x.get("example") for x in (state, s["policy"], s["graph"])):
-        print("**示例数据，仅供试用**")
+        print("**Example data, for preview only**" if en else "**示例数据，仅供试用**")
     if args.command == "brief":
         runs = state.get("runs") or []
         latest = runs[-1]["report_date"] if runs else max((c["report_date"] for c in cards), default="")
         if args.date is not None:
-            try:
-                if date.fromisoformat(args.date).isoformat() != args.date:
-                    raise ValueError
-            except ValueError:
+            if not is_valid_iso_date(args.date):
                 print("请填写有效日期 YYYY-MM-DD", file=sys.stderr)
                 return 1
         day = args.date or latest
         selected = [c for c in cards if c["report_date"] == day]
-        print(f"## 信息差雷达 · {day or '尚未扫描'}")
+        if en:
+            print(f"## Info Gap Radar · {day or 'No scan yet'}")
+        else:
+            print(f"## 信息差雷达 · {day or '尚未扫描'}")
         if not selected:
-            print("本期无新增")
+            print("No new cards for this date." if en else "本期无新增")
+            return 0
+        pri = sum(1 for c in selected if c.get("tier") == "优先提案")
+        disc = sum(1 for c in selected if c.get("tier") == "讨论候选")
+        if en:
+            print(f"{len(selected)} shortlisted ({pri} priority · {disc} consider)")
+        else:
+            print(f"共 {len(selected)} 张（优先提案 {pri} · 讨论候选 {disc}）")
         for c in sorted(selected, key=lambda item: -item["score"]):
-            print(f'\n### {c["id"]} · {c["title"]}（{c["score"]} 分 · {c["tier"]}）')
-            print(f'- {c["verification_status"]} · {c["source_url"]}')
-            print(f'- 信息差：{c["info_gap"]}')
-            print(f'- 第一步：{c["first_step"]}')
-            print(f'- 风险：{c["risks_and_cost"]}')
+            st = c.get("status")
+            st_tag = f" · [{lbl(st)}]" if st and st != "未确认" else ""
+            fit, _ = fit_text(c)
+            if en:
+                print(f'\n### {c["id"]} · {c["title"]} ({c["score"]} pts · {lbl(c["tier"])}){st_tag}')
+                print(f'- {lbl(c["verification_status"])} · {c["source_url"]}')
+                print(f'- Info gap: {c["info_gap"]}')
+                if is_text(fit):
+                    print(f'- Fit: {fit}')
+                print(f'- First step: {c["first_step"]}')
+                print(f'- Risks: {c["risks_and_cost"]}')
+            else:
+                print(f'\n### {c["id"]} · {c["title"]}（{c["score"]} 分 · {c["tier"]}）{st_tag}')
+                print(f'- {c["verification_status"]} · {c["source_url"]}')
+                print(f'- 信息差：{c["info_gap"]}')
+                if is_text(fit):
+                    print(f'- 与你的匹配：{fit}')
+                print(f'- 第一步：{c["first_step"]}')
+                print(f'- 风险：{c["risks_and_cost"]}')
         return 0
 
     end = today_cst()
@@ -599,18 +702,58 @@ def cmd_report(args) -> int:
             continue
         if start <= day <= end:
             recent.append(entry)
-    print(f"## 反馈复盘 · {start} 至 {end}（北京时间）")
+    if en:
+        print(f"## Feedback Review · {start} to {end} (UTC+8)")
+    else:
+        print(f"## 反馈复盘 · {start} 至 {end}（北京时间）")
+    card_map = {c["id"]: c for c in cards}
+    active = sorted(
+        (c for c in cards if c.get("status") in ("采用", "深入")),
+        key=lambda item: (0 if item.get("status") == "采用" else 1, -item["score"], item["id"]),
+    )
     if not recent:
-        print("暂无反馈")
-        return 0
-    counts = Counter(f["action"] for f in recent)
-    print(f'共 {len(recent)} 次反馈，涉及 {len(set(f["card_id"] for f in recent))} 张卡片')
-    for action in FEEDBACK_ACTIONS:
-        n = counts[action]
-        print(f"- {action} {n} 次（{n / len(recent):.1%}）")
-    reasons = Counter(str(f.get("reason") or "未填写") for f in recent if f["action"] == "跳过")
-    for reason, n in reasons.most_common(5):
-        print(f"- 跳过原因：{reason}（{n} 次）")
+        print("No feedback in this period." if en else "暂无反馈")
+    else:
+        counts = Counter(f["action"] for f in recent)
+        uniq = len(set(f["card_id"] for f in recent))
+        if en:
+            print(f"{len(recent)} decisions across {uniq} cards")
+        else:
+            print(f"共 {len(recent)} 次反馈，涉及 {uniq} 张卡片")
+        for action in FEEDBACK_ACTIONS:
+            n = counts[action]
+            if en:
+                print(f"- {lbl(action)}: {n} ({n / len(recent):.1%})")
+            else:
+                print(f"- {action} {n} 次（{n / len(recent):.1%}）")
+        pos_scores = [card_map[f["card_id"]]["score"] for f in recent if f["action"] in ("深入", "采用") and f["card_id"] in card_map]
+        skip_scores = [card_map[f["card_id"]]["score"] for f in recent if f["action"] == "跳过" and f["card_id"] in card_map]
+        if pos_scores and skip_scores:
+            pos_avg = sum(pos_scores) / len(pos_scores)
+            skip_avg = sum(skip_scores) / len(skip_scores)
+            if en:
+                print(f"- Score calibration: Explore/Adopt avg {pos_avg:.1f} vs Skip avg {skip_avg:.1f}")
+            else:
+                print(f"- 评分校准：深入/采用均分 {pos_avg:.1f} vs 跳过均分 {skip_avg:.1f}")
+        reasons = Counter(
+            str(f.get("reason") or ("No reason given" if en else "未填写"))
+            for f in recent
+            if f["action"] == "跳过"
+        )
+        for reason, n in reasons.most_common(5):
+            if en:
+                print(f"- Skip reason: {reason} ({n})")
+            else:
+                print(f"- 跳过原因：{reason}（{n} 次）")
+    if active:
+        if en:
+            print(f"\n### Active pipeline ({len(active)})")
+            for c in active[:10]:
+                print(f'- [{lbl(c["status"])}] {c["id"]} ({c["score"]} pts) · {c["title"]}')
+        else:
+            print(f"\n### 待跟进机会（{len(active)} 张）")
+            for c in active[:10]:
+                print(f'- [{c["status"]}] {c["id"]}（{c["score"]} 分）· {c["title"]}')
     return 0
 
 
@@ -634,22 +777,26 @@ def cmd_feedback(args) -> int:
         print_report(rep, d)
         return 1
     cards = {c["id"]: c for c in s["cards_data"]}
+    updates: dict[str, tuple[str, str]] = {}
     if args.text is not None:
         if args.action or args.reason:
-            print("批量反馈只接受 --text，单卡备注请用 --card 和 --action", file=sys.stderr)
+            print("批量反馈只接受 --text，单卡备注请用 --card 和 --action（也可直接在 --text 中写“跳过 IG-001：原因”）", file=sys.stderr)
             return 1
-        pairs = [item.strip().split(None, 1) for item in re.split(r"[；;\n]", args.text) if item.strip()]
+        for item in (x.strip() for x in re.split(r"[；;\n]", args.text) if x.strip()):
+            parsed = parse_feedback_item(item)
+            if not parsed or parsed[1] not in cards or parsed[1] in updates:
+                print(f"反馈无效，请检查动作、卡片编号或重复项：{item}", file=sys.stderr)
+                return 1
+            updates[parsed[1]] = (parsed[0], parsed[2])
     else:
-        pairs = [(args.action, args.card)]
-    updates = {}
-    aliases = dict(zip(("explore", "adopt", "save", "skip"), FEEDBACK_ACTIONS))
-    for pair in pairs:
-        if len(pair) == 2 and pair[0]:
-            pair = (aliases.get(pair[0].lower(), pair[0]), pair[1])
-        if len(pair) != 2 or pair[0] not in FEEDBACK_ACTIONS or pair[1] not in cards or pair[1] in updates:
-            print(f"反馈无效，请检查动作、卡片编号或重复项：{pair}", file=sys.stderr)
+        if not args.action:
+            print("单卡反馈必须同时提供 --card 和 --action（深入 / 采用 / 保留 / 跳过）", file=sys.stderr)
             return 1
-        updates[pair[1]] = pair[0]
+        action = ACTION_ALIASES.get(args.action.strip().lower(), args.action.strip())
+        if action not in FEEDBACK_ACTIONS or args.card not in cards:
+            print(f"反馈无效，请检查动作或卡片编号：{(args.action, args.card)}", file=sys.stderr)
+            return 1
+        updates[args.card] = (action, args.reason.strip())
     if not updates:
         print("未收到反馈", file=sys.stderr)
         return 1
@@ -659,8 +806,7 @@ def cmd_feedback(args) -> int:
     log = state["feedback_log"]
     last = {f["card_id"]: f for f in log}
     changed = 0
-    reason = args.reason.strip()
-    for cid, action in updates.items():
+    for cid, (action, reason) in updates.items():
         previous = last.get(cid, {})
         if cards[cid].get("status") == action and previous.get("action") == action:
             if not reason or previous.get("reason") == reason:
@@ -726,12 +872,14 @@ def readonly_preview(cards: list) -> str:
         def field(key):
             return escape(str(card.get(key) or ""))
 
+        fit, _ = fit_text(card)
         parts.append(
             '<article style="border-top:1px solid #8291a6;padding:12px 0">'
             f'<h2>{field("id")} · {field("title")}</h2>'
             f'<p><strong>{field("score")} 分 · {field("tier")}</strong> · {field("verification_status")} · {field("report_date")}</p>'
             f'<p><strong>信息差</strong>　{field("info_gap")}</p>'
-            f'<p><strong>最小验证一步</strong>　{field("first_step")}</p>'
+            + (f'<p><strong>与你的匹配</strong>　{escape(str(fit))}</p>' if is_text(fit) else '')
+            + f'<p><strong>最小验证一步</strong>　{field("first_step")}</p>'
             f'<p><strong>风险与成本</strong>　{field("risks_and_cost")}</p>'
         )
         if not check_url(card.get("source_url")):
@@ -914,12 +1062,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     brief = sub.add_parser("brief", help="输出最近一期或指定日期的 Markdown 简报")
     brief.add_argument("--date", help="报告日期 YYYY-MM-DD")
+    brief.add_argument("--lang", choices=("zh", "en"), default="zh", help="输出语言（zh / en，默认 zh）")
     review = sub.add_parser("review", help="复盘近期决策与跳过原因")
     review.add_argument("--days", type=int, default=7, help="最近几天（含今天）")
+    review.add_argument("--lang", choices=("zh", "en"), default="zh", help="输出语言（zh / en，默认 zh）")
     feedback = sub.add_parser("feedback", help="记录单卡反馈或粘贴看板复制的反馈")
     target = feedback.add_mutually_exclusive_group(required=True)
     target.add_argument("--card", help="卡片编号")
-    target.add_argument("--text", help="例如：采用 IG-001；跳过 IG-002")
+    target.add_argument("--text", help="例如：采用 IG-001；跳过 IG-002：预算不足")
     feedback.add_argument("--action", help="深入 / 采用 / 保留 / 跳过")
     feedback.add_argument("--reason", default="", help="单卡反馈原因")
     for command in (brief, review, feedback):

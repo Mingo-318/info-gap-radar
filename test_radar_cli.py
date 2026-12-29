@@ -347,3 +347,79 @@ class VerificationTests(unittest.TestCase):
         self.assertNotEqual(target.read_text(encoding="utf-8"), "old dashboard")
         if os.name == "posix":
             self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
+
+    def test_duplicate_source_extended(self):
+        self.cards[0]["source_url"] = "https://twitter.com/Alice/status/12345?s=20&t=abc"
+        self.cards[1]["source_url"] = "HTTPS://x.com/alice/status/12345/?fbclid=xyz#top"
+        self.cards[2]["source_url"] = "https://x.com/alice/status/99999"
+        self.path.write_text(json.dumps(self.cards), encoding="utf-8")
+        result = self.cli("validate", 0)
+        self.assertRegex(result, r"EX-002.*重复来源.*EX-001")
+        self.assertEqual(result.count("重复来源"), 1)
+
+    def test_invalid_calendar_dates_and_window_order(self):
+        self.cards[0]["report_date"] = "2026-02-30"
+        self.path.write_text(json.dumps(self.cards), encoding="utf-8")
+        state_path = self.directory / "state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["window_start_cst"] = "2026-12-28 10:00"
+        state["window_end_cst"] = "2026-12-27 10:00"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        out = self.cli("validate", 0)
+        self.assertIn("2026-02-30", out)
+        self.assertIn("晚于 window_end_cst", out)
+
+        state["window_start_cst"] = "2026-02-30 10:00"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        self.assertIn("有效时间", self.cli("validate", 1))
+
+    def test_feedback_inline_reasons_and_validation(self):
+        state = self.directory / "state.json"
+        self.cli("feedback", 0, "--text", "采用 EX-001：已有客户问过；Skip EX-002: Needs paid tools\n保留 EX-003（周末再看）")
+        cards = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual([c["status"] for c in cards], ["采用", "跳过", "保留"])
+        log = json.loads(state.read_text(encoding="utf-8"))["feedback_log"]
+        self.assertEqual(
+            [(x["card_id"], x["action"], x["reason"]) for x in log],
+            [
+                ("EX-001", "采用", "已有客户问过"),
+                ("EX-002", "跳过", "Needs paid tools"),
+                ("EX-003", "保留", "周末再看"),
+            ],
+        )
+        # Replaying identical decision + reason is idempotent
+        self.cli("feedback", 0, "--text", "采用 EX-001：已有客户问过")
+        self.assertEqual(len(json.loads(state.read_text(encoding="utf-8"))["feedback_log"]), 3)
+        # Reject missing action on --card and malformed extra text without delimiter
+        self.cli("feedback", 1, "--card", "EX-001")
+        self.cli("feedback", 1, "--text", "采用 EX-001 extra junk")
+        self.cli("feedback", 1, "--text", "采用 EX-001:")
+
+    def test_brief_and_review_insights_and_english(self):
+        self.cli("feedback", 0, "--text", "采用 EX-001：匹配度高；跳过 EX-002：付费意愿未核实")
+        zh_brief = self.cli("brief", 0)
+        self.assertIn("共 3 张（优先提案 1 · 讨论候选 2）", zh_brief)
+        self.assertIn("[采用]", zh_brief)
+        self.assertIn("与你的匹配", zh_brief)
+        en_brief = self.cli("brief", 0, "--lang", "en")
+        self.assertIn("3 shortlisted (1 priority · 2 consider)", en_brief)
+        self.assertIn("[Adopt]", en_brief)
+        self.assertIn("- Fit:", en_brief)
+
+        zh_review = self.cli("review", 0, "--days", "7")
+        self.assertIn("评分校准：深入/采用均分 82.0 vs 跳过均分 68.0", zh_review)
+        self.assertIn("待跟进机会", zh_review)
+        self.assertIn("[采用] EX-001", zh_review)
+        en_review = self.cli("review", 0, "--days", "7", "--lang", "en")
+        self.assertIn("Score calibration: Explore/Adopt avg 82.0 vs Skip avg 68.0", en_review)
+        self.assertIn("Active pipeline (1)", en_review)
+        self.assertIn("[Adopt] EX-001", en_review)
+
+    def test_readonly_preview_legacy_fit(self):
+        self.cards[0][radar_cli.LEGACY_FIT_KEY] = self.cards[0].pop("fit_for_user")
+        self.path.write_text(json.dumps(self.cards), encoding="utf-8")
+        self.cli("render", 0)
+        html = (self.directory / "radar.html").read_text(encoding="utf-8")
+        preview = html.split('<div id="root">', 1)[1].split("</div>", 1)[0]
+        self.assertIn("与你的匹配", preview)
+        self.assertIn("前端", preview)
